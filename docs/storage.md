@@ -12,8 +12,9 @@ flowchart LR
     Metadata[(主数据库<br/>nexusbridge.db)]
     Index[(派生索引库<br/>nexusbridge.index.db)]
     Torrents[torrents/<br/>原始 torrent]
-    Covers[covers/<br/>封面缓存]
+    Covers[covers/<br/>WebP 封面缓存]
     Thumbnails[thumbnails/<br/>视频缩略图缓存]
+    Subtitles[subtitles/<br/>字幕产物缓存]
     QB[qBittorrent]
 
     Core --> Metadata
@@ -21,6 +22,7 @@ flowchart LR
     Core --> Torrents
     Core --> Covers
     Core --> Thumbnails
+    Core --> Subtitles
     Core -->|实时查询| QB
     Metadata -->|重建| Index
     Torrents -->|解析签名| Index
@@ -30,10 +32,10 @@ flowchart LR
 
 | 类型 | 内容 | 是否唯一数据 | 丢失后的处理 |
 | --- | --- | --- | --- |
-| 业务元数据 | 站点种子、规则、订阅、剧集、任务、凭据 | 是 | 从备份恢复或重新抓取 |
+| 业务元数据 | 站点种子、媒体库、剧集、扫描进度、凭据 | 是 | 从备份恢复或重新抓取 |
 | 派生索引 | 搜索、大小签名、qB 稳定关联 | 否 | 从主库、torrent 文件和 qB 重建 |
 | 内容文件 | 原始 `.torrent` | 是，站点仍可下载时可恢复 | 按需重新下载 |
-| 缓存文件 | 封面图片、视频缩略图 | 否 | 按需重新下载或生成 |
+| 缓存文件 | 封面 WebP、视频缩略图、字幕产物 | 否 | 按需重新下载或生成 |
 | qB 实时状态 | 进度、速度、ETA、当前做种状态 | 否 | 使用时直接查询 qB |
 
 ## 2. 本地文件布局
@@ -62,6 +64,9 @@ flowchart LR
 │   └── <源路径 SHA256 前两位>/
 │       └── <源路径 SHA256>/
 │           └── <内容指纹>.jpg
+├── subtitles/
+│   └── <视频路径哈希>/
+│       └── <内容指纹>.(vtt|ass)
 ├── logs/
 │   └── nexusbridge.log
 └── sites/
@@ -69,11 +74,12 @@ flowchart LR
         └── **/*.json
 ```
 
-`storage.path` 可以指向其他位置。派生索引库、`torrents/`、`covers/` 和 `thumbnails/` 始终位于主数据库同级目录；日志和站点定义按各自配置解析。
+`storage.path` 可以指向其他位置。派生索引库、`torrents/`、`covers/`、`thumbnails/` 和 `subtitles/` 始终位于主数据库同级目录；日志和站点定义按各自配置解析。
 
 - `.torrent` 以内容 SHA256 命名并分片存放，相同内容不会重复写入。
-- `.img` 是封面响应体，真实 MIME 类型和校验信息记录在 `cover_cache`。
-- 缩略图内容指纹包含规范源路径、文件大小、修改时间和生成版本，不写入 SQLite；源文件变化并成功生成新版本后会删除该路径的旧 JPEG。
+- `covers/` 保存经等比缩放（高度上限 1440px）并重编码为 WebP 后的本地封面文件，MIME 与校验信息记录在 `cover_cache`。
+- `thumbnails/` 内容指纹包含规范源路径、文件大小、修改时间和生成版本，不写入 SQLite；源文件变化并成功生成新版本后会删除该路径的旧 JPEG。
+- `subtitles/` 按视频/字幕指纹保存转换后的 WebVTT 与 ASS 产物，不写入 SQLite（仅外挂字幕路径关联存主库 `playback_external_subtitles`）。
 - `-wal` 和 `-shm` 是 SQLite WAL 模式的运行时附属文件，不是独立业务数据。
 - `.rebuilding` 只在派生索引重建期间存在；启动时发现残留标记会丢弃未完成的索引并重新构建。
 - `.torrent-*.tmp`、`.cover-*.tmp` 和缩略图目录内的 `.thumbnail-*.jpg` 只在原子写入期间短暂存在。
@@ -82,12 +88,12 @@ flowchart LR
 
 ## 3. 数据库约定
 
-主库和索引库都使用 SQLite。当前 schema 版本为 `1`，分别使用独立的 `application_id` 标识：
+主库和索引库都使用 SQLite，分别使用独立的 `application_id` 与 `user_version` 标识：
 
-| 数据库 | 默认文件 | `application_id` | 用途 |
-| --- | --- | --- | --- |
-| 主数据库 | `nexusbridge.db` | `NXBR` | 业务事实和本地资源元数据 |
-| 派生索引库 | `nexusbridge.index.db` | `NXBI` | 可重建的查询和恢复索引 |
+| 数据库 | 默认文件 | `application_id` | `user_version` | 用途 |
+| --- | --- | --- | ---: | --- |
+| 主数据库 | `nexusbridge.db` | `NXBR` | `1` | 业务事实和本地资源元数据 |
+| 派生索引库 | `nexusbridge.index.db` | `NXBI` | `2` | 可重建的查询和恢复索引 |
 
 字段约定：
 
@@ -113,28 +119,21 @@ flowchart LR
 
 `torrents` 是站点业务元数据主表；`torrent_files` 和 `cover_cache` 是可选的一对一资源记录。三者分开是因为抓取统计、torrent 文件和封面重试具有不同的生命周期与写入频率，避免更新高频站点字段时改写低频文件字段。
 
-### 4.2 设置、规则与订阅
+### 4.2 设置
 
 | 表 | 主键 | 主要内容 |
 | --- | --- | --- |
 | `app_settings` | `key` | WebUI/API 保存的键值设置，包括 qB 密码和 API Key |
-| `rules` | `name`，忽略大小写 | 站点、分类、标签、标题表达式、大小和统计筛选条件 |
-| `subscriptions` | `id` | 规则引用、站点范围、优先级和 qB 下载计划 |
-| `subscription_candidates` | `(site_id, torrent_id)` | 已匹配候选、处理状态和原因 |
-| `subscription_ingest_queue` | `(site_id, torrent_id)` | 等待订阅匹配的新种子 |
-| `subscription_runs` | `id` | 每次订阅运行的计数、状态和错误 |
 
-### 4.3 抓取计划与任务
+### 4.3 站点扫描与签到
 
 | 表 | 主键 | 主要内容 |
 | --- | --- | --- |
 | `site_schedules` | `site_id` | 是否启用、运行间隔、上次和下次执行时间 |
 | `site_attendance_schedules` | `site_id` | 是否启用、每日时间、时区、上次和下次签到状态 |
 | `site_fetch_jobs` | `id` | 抓取触发方式、进度、增量统计、停止原因和错误 |
-| `download_tasks` | `id` | 种子发送结果、qB hash、分类、标签、保存路径、重试信息 |
-| `organize_tasks` | `id` | 下载后整理的来源、目标、LLM 结果、置信度和错误 |
 
-`download_tasks` 另有 `(site_id, torrent_id, rule_name)` 唯一约束，用于阻止同一规则重复创建下载任务；`organize_tasks.download_task_id` 也具有唯一约束。
+新建数据库只维护站点扫描进度和 qB 的稳定关联。旧库中的自动化与整理记录保留原样，程序启动、站点扫描、播放和 qB 同步均不依赖这些表。
 
 ### 4.4 qB 配置缓存
 
@@ -146,14 +145,15 @@ flowchart LR
 
 这些表用于 qB 离线时返回最近一次分类和标签结果，不保存 torrent 的实时运行状态。
 
-### 4.5 媒体库与本地剧集
+### 4.5 媒体库、本地剧集与外挂字幕
 
 | 表 | 主键 | 主要内容 |
 | --- | --- | --- |
-| `series` | `id` | 媒体库类型、父节点、设置覆盖、大小写不敏感唯一名称、最后选集和最近扫描时间 |
+| `series` | `id` | 媒体库类型（`collection`/`series`）、父节点、设置覆盖、大小写不敏感唯一名称、最后选集和最近扫描时间 |
 | `series_options` | `series_id` | 是否为该剧集启用保守的集数识别 |
 | `series_directories` | `(series_id, path)` | 有序绝对根目录、可用状态、扫描错误和时间 |
 | `series_videos` | `(series_id, path)` | 根目录归属、相对路径、大小、修改时间和可用状态 |
+| `playback_external_subtitles` | `video_path` | 本机视频绝对路径与手动外挂字幕路径的一对一关联 |
 
 为兼容已有数据库，统一媒体库雏形继续复用 `series` 命名的表：`kind=collection` 表示集合，`kind=series` 表示可扫描剧集，`parent_id` 表示逻辑父节点，`settings_json` 保存本地继承覆盖。剧集视频表只是可重扫缓存，不复制媒体内容。可读目录的缓存按目录事务替换；目录暂时不可读时保留旧行并将其标为不可用。集数、修订版本和显示标题由读取缓存时按视频文件名派生，不写入 `series_videos`。外键只用于删除媒体库或移除目录时级联删除对应缓存，任何操作都不会删除源文件。
 
@@ -255,16 +255,12 @@ erDiagram
     torrents ||--o| torrent_search : "派生"
     torrents ||--o| torrent_size_signatures : "派生"
     torrents ||--o| torrent_qb_associations : "匹配"
-    rules ||--o{ subscriptions : "rule_name"
-    subscriptions ||--o{ subscription_runs : "subscription_id"
-    subscriptions ||--o{ download_tasks : "subscription_id"
-    download_tasks ||--o| organize_tasks : "download_task_id"
     series ||--o{ series : "parent_id"
     series ||--o{ series_directories : "series_id"
     series_directories ||--o{ series_videos : "series_id + path"
 ```
 
-种子、规则、任务和媒体库父子连线表示应用层关系；媒体库到目录、目录到视频的连线同时由数据库 `FOREIGN KEY` 约束。
+种子、qB 关联和媒体库父子连线表示应用层关系。媒体库到目录、目录到视频的连线同时由数据库外键约束。
 
 ## 9. 代码入口
 
@@ -276,8 +272,10 @@ erDiagram
 | 搜索和派生索引维护 | `internal/storage/torrent_search.go` |
 | qB 稳定关联持久化 | `internal/storage/qb_snapshots.go` |
 | 封面元数据 | `internal/storage/cover_cache.go` |
-| 剧集配置和扫描缓存 | `internal/storage/series.go` |
+| 剧集配置和扫描缓存 | `internal/storage/media_libraries.go`、`internal/storage/series.go` |
+| 外挂字幕路径关联 | `internal/storage/playback_subtitles.go` |
 | 封面文件缓存 | `internal/core/covercache/` |
 | 视频缩略图文件缓存 | `internal/core/videothumbnail/` |
+| 字幕产物文件缓存 | `internal/core/subtitleartifact/` |
 | 数据根目录和配置路径解析 | `internal/runtimeconfig/runtime.go` |
 | SQLite 配置定义和校验 | `internal/config/config.go` |

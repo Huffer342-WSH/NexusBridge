@@ -1,37 +1,55 @@
-# 媒体库目录
+# 媒体库与本地剧集
 
-媒体库目录用统一节点组织本机媒体路径，并为后续目录监控、自动发现剧集、字幕预处理和其他计划任务提供稳定作用域。节点不依赖站点数据库或 qB 任务归属，也不修改源文件。
+媒体库用统一树形节点组织本机媒体目录，独立于 PT 站点与 qBittorrent 归属，绝不移动、修改或删除源媒体文件。原“本地剧集”现已整合为 `series` 类型叶子节点。
 
-## 节点与层级
+## 节点模型与层级约束
 
-- `collection` 是可继续包含下级的普通媒体库，提供目录边界、设置继承和媒体扫描。
-- `series` 是叶子剧集，不能作为父节点；点击后直接进入旧剧集的最后选集和选集播放页。
-- 普通媒体库可以继续包含普通媒体库或剧集，因此剧集之外的树没有固定层级。
-- 子节点目录必须严格位于父节点至少一个目录内；父节点修改目录时也不能把已有子节点移出范围。
-- 节点类型创建后不能修改；有子节点的媒体库不能删除。
-- 当前沿用旧剧集表的全局唯一名称约束；后续迁移为同一父节点内唯一。
-
-旧 `/series` 页面重定向到 `/libraries`，旧 `/api/series` 和 `/play/series/:series_id` 继续兼容。已有剧集自动作为根级 `series` 媒体库出现，不需要重建。
+- **`collection`（普通媒体库）**：可无限层级嵌套包含 `collection` 或 `series` 子节点，提供目录边界、设置继承与混合媒体浏览（`/libraries/:library_id`）。
+- **`series`（叶子剧集）**：不可作为父节点，保留有序目录扫描缓存、保守集数识别与最后选集，点击直接进入 `/play/series/:series_id`。
+- **路径与删除不变量**：
+  - 子节点目录必须严格位于父节点至少一个目录内；修改父节点目录时禁止把已有子节点移出范围；拒绝父子循环与同节点内重复/嵌套重叠目录。
+  - 节点类型创建后不可变；有子节点的媒体库不可删除；删除仅清理 SQLite 配置与扫描缓存，不触碰磁盘文件。
+  - 兼容路由 `/series` 自动重定向到 `/libraries`；兼容接口 `/api/series/*` 与播放路由 `/play/series/:series_id` 继续有效。
 
 ## 设置继承
 
-当前可继承设置包括：
+可继承设置存储在 `series.settings_json`，按根节点向下合并，离当前节点最近的显式覆盖生效（整条链未设置时默认关闭）：
 
-- `episode_number_detection`：剧集文件名的集数识别。
-- `auto_detect_series`：媒体库自动发现子剧集的预留开关。
+- `episode_number_detection`：剧集文件名保守集数识别开关。
+- `auto_detect_series`：媒体库自动发现子剧集的预留开关（当前仅持久化与展示，未启用后台任务）。
 
-每个设置在当前节点可以选择继承、启用或关闭。有效值从根节点向下合并，离当前节点最近的显式覆盖生效；整条父链都未设置时使用关闭状态。`auto_detect_series` 当前只持久化和展示，不启动后台任务。
+## 扫描、缓存与字幕预热
 
-## 扫描边界
+- **触发时机**：创建、编辑、手动重扫与进入剧集播放页时执行同步递归扫描；列表/详情接口只读 SQLite 缓存。同一节点在当前进程内受独立互斥锁保护。
+- **扫描范围**：仅保留视频白名单中的普通文件，跳过目录符号链接；父节点扫描自动排除直接子媒体库负责的目录树，避免重复缓存。
+- **排序与离线容错**：先按目录 `source_order` 分组，再按相对路径自然排序（如 `Episode 2` 在 `Episode 10` 前）。可读目录按单目录事务替换缓存；暂时不可读的目录保留旧缓存但标记目录与视频不可用并记录错误，不覆盖暂不可用的最后选集。
+- **MKV 字幕预热**：所有媒体库共用全局周期（`GET|PUT /api/settings/media-libraries`，默认 360 分钟），服务启动 3 秒后、周期扫描与人工重扫会自动将 MKV 放入防重预热队列；细节见 [视频字幕](subtitles.md)。
 
-所有媒体库保存后都递归扫描，手动重扫也走同一流程。扫描当前节点时会跳过直接子媒体库负责的目录树，避免父子节点重复缓存和展示媒体。`/libraries/:library_id` 使用单一内容列表混合展示直接子媒体库与扫描媒体，以文件夹、剧集和媒体缩略图区分；普通媒体通过本机文件播放入口打开，剧集直接进入 `/play/series/:series_id`。目录 watcher、稳定文件判断、自动创建子剧集和字幕提取尚未启用，开发顺序见[媒体库与字幕开发计划](../development/media-library.md)。
+## 剧集保守集数识别
+
+开启 `episode_number_detection` 后，读取视频缓存时动态派生 `episode_number`、`episode_version` 与 `episode_label`（不写入 SQLite，不改变排序）：
+
+1. 仅按同一扫描根目录和相对父目录分组，组内至少 3 个视频（非视频不计入分母）。
+2. 屏蔽 `v2` 等修订版本数字，将候选数字位替换为统一占位生成文件名骨架。
+3. 候选聚类需同时满足：覆盖 ≥ 70% 视频、骨架相似度 ≥ 0.84、数字近连续（相邻差值主要在 1–3）。
+4. 命中项展示集数（如 `第 06 集 · v2`）并剥离组内重复方括号片段作为短标题；未命中项保持原文件名。
+
+## 选集与播放衔接
+
+进入 `/play/series/:series_id` 重扫后按 **URL `path` → 已保存最后选集 → 自然排序第一项** 选取可用视频（无可播放视频返回 `409`）。所选文件复用统一本机文件归属识别，可自动补全 qB 状态与数据库种子详情，但 URL 始终保持 `/play/series/:series_id?path=...`。用户手动切换选集时通过 `POST /api/series/{id}/selection` 持久化最后选集。
+
+## 后续范围
+
+- 目录实时 watcher、基于 qB 进度或修改时间稳定窗口的增量检测。
+- 按策略自动发现/创建子剧集，以及放宽集合多目录与全局名称唯一约束（迁移为同父节点唯一）。
 
 ## 代码导航
 
 | 职责 | 代码 |
 | --- | --- |
-| 领域模型、层级和继承 | `internal/core/models_media_library.go`、`internal/core/media_libraries.go` |
+| 媒体库层级、继承与扫描 | `internal/core/models_media_library.go`、`internal/core/media_libraries.go` |
+| 剧集扫描、选集与集数识别 | `internal/core/models_series.go`、`internal/core/series.go`、`internal/core/series_episode.go` |
+| 媒体库字幕自动预热 | `internal/core/subtitle_automation.go` |
 | SQLite 兼容存储 | `internal/storage/media_libraries.go`、`internal/storage/series.go` |
-| HTTP API | `internal/server/handlers_media_libraries.go` |
-| WebUI | `webui/src/components/MediaLibrariesView.vue` |
-| 旧剧集兼容 | `internal/core/series.go`、`internal/server/handlers_series.go` |
+| HTTP API | `internal/server/handlers_media_libraries.go`、`internal/server/handlers_series.go` |
+| WebUI | `webui/src/components/MediaLibrariesView.vue`、`MediaLibraryDetailView.vue`、`SettingsMediaLibraries.vue` |

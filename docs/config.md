@@ -89,24 +89,14 @@ Mihomo Provider 设置默认读取 `~/.config/mihomo/config.yaml`；当该目录
     "inactive_sync_interval_seconds": 30,
     "disconnected_sync_interval_seconds": 60
   },
-  "llm": {
-    "base_url": "",
-    "api_key": "",
-    "model": ""
-  },
   "network": {
     "mode": "system",
     "proxy_url": "",
     "no_proxy": "localhost\n127.*\n192.168.*"
   },
-  "media_library": {
-    "root": "",
-    "dry_run": true
-  },
   "video_thumbnail": {
     "ffmpeg_path": ""
-  },
-  "rules": []
+  }
 }
 ```
 
@@ -124,15 +114,15 @@ Mihomo Provider 设置默认读取 `~/.config/mihomo/config.yaml`；当该目录
 
 ## 网络代理
 
-`network` 只通过标准环境变量控制应用的 HTTP 访问，不会替换或修改任何 HTTP 客户端、Transport 或调用点。qBittorrent WebUI 也使用默认客户端，其地址会自动追加到 `NO_PROXY`。
+站点、封面、恢复下载与 Mihomo 模板请求共用应用的 HTTP 代理配置。qBittorrent 主机自动加入直连列表。
 
 - `network.mode`：`system`、`manual` 或 `direct`，默认 `system`。
 - `network.proxy_url`：仅在 `manual` 时必填；支持 `http://`、`https://` 和 `socks5://`，省略协议时按 HTTP 代理处理。
 - `network.no_proxy`：一行一个直连规则；可使用 `127.*`、`192.168.*` 等 IPv4 通配符以及 `*.example.com` 域名通配符。
 
-系统代理会恢复进程启动时继承的 `HTTP_PROXY`、`HTTPS_PROXY` 环境变量；手动代理会写入这两个变量，直连模式会清除它们。所有模式都会将 `network.no_proxy` 转换为 Go 标准库支持的 `NO_PROXY` 格式，并追加 qBittorrent WebUI 的主机地址。保存时界面可用“恢复默认 NO_PROXY”载入常用局域网、Steam、Bilibili 和本地域名规则。
+系统代理使用服务进程继承的 `HTTP_PROXY` 和 `HTTPS_PROXY`。手动代理对两种协议使用指定地址，直连模式忽略代理。配置中的 `network.no_proxy` 支持通配符、IP 地址和 CIDR。容器内的 `127.0.0.1` 指向容器自身。
 
-WebUI 的 `设置 / 网络代理` 页面保存到 SQLite，优先级高于主配置。应用启动时会先写入环境变量，再由 Go 标准 HTTP 客户端读取。Go 标准库会缓存环境代理决策，因此运行中保存设置后必须重启 NexusBridge 才能可靠生效。
+“设置 / 网络代理”将配置保存到 SQLite，优先级高于主配置。保存后新请求立即使用新的代理和绕过规则。正在传输的请求沿用原连接。应用不会为失败请求擅自改用其他代理。
 
 ## 抓取凭据
 
@@ -157,12 +147,6 @@ WebUI 的 `设置 / 网络代理` 页面保存到 SQLite，优先级高于主配
 
 KamePT 图片域通常还要求与 `cf_clearance` 配套的浏览器 User-Agent；两者均通过 WebUI 的站点凭据设置更新。实际 Cookie 值不得写入站点定义。仓库参考定义已包含规则，已复制到 `data/sites/html` 的旧文件不会自动迁移。
 
-测试通过以下方式提供 cookie：
-
-- `NEXUSBRIDGE_TEST_CURL_FILE`：包含 `curl -b 'name=value; ...'` 的脚本文件。
-
-真实页面抓取测试会将 cookie 写入 SQLite，默认位置为 `data/tests/cookies.db`。该数据库是本地测试产物，可作为后续真实抓取测试读取 cookie 的来源，不应提交到仓库。
-
 最终版本中，cookie 和账号密码应加密存储到 SQLite 或用户指定的安全文件中，不能以明文写入示例配置或提交到仓库。
 
 ## qBittorrent
@@ -180,55 +164,34 @@ WebUI 的 `设置 / qBittorrent` 页面保存时，会把地址、认证方式�
 
 该页面同时控制增量刷新：`auto_sync` 默认启用；配置加载完成或重新启用轮询时会立即建立一次运行态，连接正常且媒体页位于前台时使用 `sync_interval_seconds=3`，页面隐藏或位于其他页面时使用 `inactive_sync_interval_seconds=30`，连接失败后使用 `disconnected_sync_interval_seconds=60` 重试。URL 为空或关闭自动同步时不轮询；显式全量同步成功后仍可使用本次进程中的 progress 筛选。
 
-应用只为站点列表扫描中首次入库的种子主动下载 `.torrent` 文件，以内容 SHA256 命名保存到主数据库同级的 `torrents/`，数据库仅保存相对路径、校验信息、v1/v2 hash 和大小签名。该行为无需新增配置项，固定最多 3 个并发；订阅执行时仍会按需重试缺失文件。完整持久化边界见[存储与数据库](storage.md)。
+首次扫描入库时，应用将种子文件按 SHA-256 存入主数据库同级的 `torrents/`。数据库保存相对路径、哈希和大小签名。预览下载时按需重取缺失文件。详见[存储与数据库](storage.md)。
 
-`qbittorrent.category` 和 `qbittorrent.tags` 是兼容的全局下载默认值；订阅另外保存自己的分类、路径、标签、名称与暂停配置。全局标签会排在订阅标签和种子标签之前合并。qB 分类按完整字符串处理，例如 `PT/ASMR`，应用不会把它拆成 qB 不存在的父子字段；WebUI 的树仅是展示。
+`qbittorrent.category` 和 `qbittorrent.tags` 是全局下载默认值。手动下载使用站点原始标题预览，由用户确认文件、保存路径、分类和是否保持暂停。
 
-分类与标签会同步到 SQLite 快照。qB 离线时 API 可返回最近一次快照并标记 `stale/error`；创建分类时只创建用户提交的完整名称，不隐式创建父节点。自动订阅发送前要求目标分类已经存在，但会自动创建计划中缺少的标签。
+分类和标签会同步到 SQLite。qB 离线时接口可返回缓存并标记 `stale/error`。分类按完整名称处理，不隐式创建父节点。
 
-应用以文件方式添加种子：发送前按本地 v1 hash 查询，已存在则记录 `exists` 且不修改已有 qB 任务；新版 qB 返回 torrent ID 时直接核对，旧版响应或重复添加冲突时使用本地 hash 查询并回写下载任务。普通列表请求仍只读取数据库；媒体页启用自动同步后通过 qB `sync/maindata` 增量更新匹配快照，显式全量同步仍负责 properties、完成检测和整理任务创建。首版精确验证支持 v1 和带 v1 的 hybrid torrent，纯 v2 torrent 会保存文件但明确拒绝精确发送，不会伪装为成功。
+支持精确添加 v1 和包含 v1 的 hybrid 种子。已存在的 qB 任务保持原文件选择。新任务在停止状态下设置并回读文件优先级，核对成功后才按用户选择启动。纯 v2 种子可以缓存，暂不支持选择下载。
 
-## 筛选规则与自动订阅
+## Mihomo 代理订阅
 
-主配置中的 `rules[]` 只作为筛选规则的首次初始化来源：启动时仅在 SQLite 不存在同名规则时插入，不会覆盖 WebUI 已经修改的数据库规则。名称是大小写不敏感的唯一标识，规则没有启用开关，所有规则都可被订阅引用。订阅和站点计划不放入主配置，统一通过 WebUI/API 保存到 SQLite；两者都默认关闭。
+在“设置 / Mihomo”选择配置目录，容器默认使用 `/config/mihomo`。可通过 `NEXUSBRIDGE_MIHOMO_CONFIG_DIR` 指定默认目录。读取时只展示 Provider 名称和是否已配置地址。目录中没有 `config.yaml` 时，首次导入会用模板创建配置，默认禁用局域网访问。
 
-`rules[]` 支持：
+- 默认使用内置的 `internal/mihomo/mihomo-provider-template.yaml`。选择 [GitHub 发布版](https://github.com/Huffer342-WSH/routing-rules/blob/configs/mihomo-provider-template.yaml) 后，仅在确认导入时从固定的原始文件地址读取。下载失败或模板无效会停止导入。
+- 选择“按月”或“定量”，输入名称和 HTTP(S) 订阅地址。节点前缀使用 `[按月・名称] ` 或 `[定量・名称] `，与模板中的分组过滤器对应。重复导入同名同类型的订阅会被拒绝。
+- 已有配置默认仅追加 Provider。勾选同时应用模板并确认后，应用先在同目录保存 `config.yaml.*.bak`，再替换代理组、规则集、分流规则和 DNS。已有 Provider、监听端口、控制器和密钥保留。需要恢复时，将备份还原为 `config.yaml` 并重载 Mihomo。
+- 订阅地址保存在配置文件中。请保护原文件和备份，勿提交。导入后需重载 Mihomo，由 Mihomo 自行拉取节点。NexusBridge 的网络代理模式仍由“网络代理”单独控制。
 
-- `site_ids`：限定站点，空数组表示不限。
-- `site_categories`：匹配已抓取种子的站点分类；数组内任一值命中即可。
-- `site_tags` / `subtitle_tags`：分别匹配站点官方标签和副标题拆分标签；每个数组中指定的值必须全部具备。
-- `title_expression`：仅匹配主标题，支持 `!`、`&`、`|`、括号和双引号关键词。
-- `promotions`：匹配站点检索定义中的促销选项；数组内任一值命中即可。
-- `min_size` / `max_size`：按字节限制大小。
-- `min_seeders` / `max_seeders`、`min_leechers` / `max_leechers`、`min_snatches` / `max_snatches`：限制做种、下载和完成数。
-- `published_within_minutes`：限制发布时间窗口；种子缺少发布时间时不命中。
-- `sort_by`：`source_order`、`published_at`、`size_bytes`、`seeders`、`leechers` 或 `snatches`。
-- `sort_direction`：`asc` 或 `desc`。默认 `source_order/asc`，保持最近站点列表从上到下。
-- `action`：当前只支持 `download`。
+## 媒体库与展示
 
-所有数值筛选的 `0` 表示不限。不同字段之间按 AND 匹配，拒绝时 API 返回全部稳定原因代码。使用任一分类、标签或促销条件时必须只配置一个 `site_id`；没有这些条件时仍可覆盖多个站点。草稿预览可以使用尚未保存的规则。
+通过“媒体库”管理目录、继承设置和剧集；旧配置中的 `llm`、`rules` 和 `media_library` 字段会被忽略。
 
-订阅的 `save_path_template`、`qb_tags[]` 和 `filename_template` 只允许：`{{site_id}}`、`{{site_name}}`、`{{torrent_id}}`、`{{category}}`、`{{category_query}}`、`{{rule_name}}`、`{{subscription_name}}`、`{{title}}`、`{{detail_title}}`、`{{subtitle}}`。模板不执行表达式或 LLM，未知占位符会在保存时拒绝。`max_concurrent=0` 和 `daily_limit=0` 表示不限；显式路径会以 `autoTMM=false` 发送，空路径让 qB 使用分类或默认路径策略。
-
-每个站点计划保存 `enabled` 和 `interval_seconds`，默认关闭、默认 900 秒，允许 60 秒至 24 小时并使用整分钟步长。只有常驻服务版和桌面版启动后台调度器；计划独立触发站点抓取，CLI 单次命令不启动后台循环。
-
-每个站点的自动签到独立保存 `enabled`、每日 `HH:mm` 和 IANA 时区。未保存时默认关闭、默认时间为 `09:00`，WebUI 首次保存时使用浏览器时区。服务停机期间错过的计划会在恢复后补执行一次；请求失败只记录错误并排到次日，不在当天重试。
-
-## LLM 与媒体库
-
-`llm.base_url` 使用 OpenAI-compatible Chat Completions 地址，可以填写服务根地址，也可以直接填写 `/chat/completions` 完整路径。`llm.api_key` 会以 `Authorization: Bearer ...` 发送。
-
-WebUI 的 `设置 / LLM` 页面保存 LLM 设置时，如果 API Key 输入框留空，服务端会保留数据库中已有值。媒体页的手动下载弹窗会先调用 LLM 提取标题，再由用户确认发送到 qBittorrent。
-
-媒体页的列表/卡片布局、卡片宽度和标题展示策略保存在浏览器 `localStorage`，不新增服务端配置。封面首次显示时复用对应站点已有的 cookie、user-agent 和 Referer 下载，并持久化到 SQLite 同级的 `covers/`；新下载的原图会统一编码为 WebP，高度超过 1440 像素时先等比缩小。数据库只在 `cover_cache` 中保存相对路径和校验信息，不保存第二份凭据。封面下载使用 90 秒独立超时；超时或请求取消保留为可重试状态，其他错误在同一下载策略版本中不会自动重试。地址变化或应用升级了下载策略时会尝试更新，失败时继续使用仍然有效的旧缓存。封面 API 使用内容摘要作为 ETag，并返回 `public, max-age=86400`，因此部署在共享代理之后时图片可能进入共享缓存。
-
-`media_library.root` 是媒体服务器扫描目录根路径。`media_library.dry_run=true` 时只生成整理结果，不创建硬链接。硬链接要求下载目录和媒体库目录位于同一文件系统；失败时任务会记录错误，不自动复制。
+媒体页的列表/卡片布局、卡片宽度和标题展示策略保存在浏览器 `localStorage`，不新增服务端配置。站点封面缓存策略（WebP 编码、冷却重试与 `Cache-Control`）见 [站点抓取与解析](modules/site.md)。
 
 ## 站点解析 JSON
 
 正式应用通过 `sites_dir` 加载多个站点 JSON。默认值是相对于数据根目录的 `sites/html`，也可以配置为绝对目录。
 
-规则促销选项复用站点检索定义：对应的 `html.search.fields.selects[]` 设置 `role: "promotion"`，每个 option 使用 `filter_value` 声明和列表页 `promotion_class` 对应的稳定值。聚合选项可使用 `filter_value: "all"`，规则下拉会忽略它；普通种子使用 `normal`。
+媒体筛选的促销选项复用站点检索定义：对应的 `html.search.fields.selects[]` 设置 `role: "promotion"`，每个 option 使用 `filter_value` 声明和列表页 `promotion_class` 对应的稳定值。聚合选项可使用 `filter_value: "all"`，媒体筛选下拉会忽略它；普通种子使用 `normal`。
 
 本地测试可以把站点 JSON 放在 `data/sites/html`。该目录已被 `.gitignore` 忽略，不应随发布提交。
 
@@ -251,7 +214,3 @@ WebUI 的 `设置 / LLM` 页面保存 LLM 设置时，如果 API Key 输入框�
 字段过滤器当前支持 `re_search`、`replace`、`querystring` 和 `dateparse`。KamePT 这类列表页中，`tags` 可由副标题文本通过 `after`、`remove`、`split: "whitespace"` 拆出，并用 `max_length` 限制单个 tag 长度；官方彩色 `span` 标签应写入 `tag_ids`，避免和副标题拆词混用。
 
 HTML 解析测试使用同一新格式 fixture：`tests/fixtures/site_parse_config.json`。
-
-解析搜索项后，会把结果补写回站点 JSON，默认在线测试输出为 `data/tests/<site>.updated.json`。
-
-

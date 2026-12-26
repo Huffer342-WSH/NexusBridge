@@ -20,13 +20,14 @@ SQLite 凭据 -> requestpolicy -> fetcher -> parser -> core -> SQLite
 | `internal/fetcher` | 构造请求、处理重定向并返回响应正文。 |
 | `internal/core/site_requests.go` | 把站点、凭据、策略和 fetcher 组合为统一请求入口。 |
 | `internal/core/site_attendance.go` | 校验并保存每日签到配置，使用统一请求入口执行签到。 |
-| `internal/core/site_fetch.go` | 持久化扫描任务、逐页抓取、增量边界和订阅触发。 |
+| `internal/core/site_fetch.go` | 持久化扫描进度、逐页抓取、增量边界与种子缓存。 |
 | `internal/core/torrent_files.go` | 下载 torrent，解析元数据并交给 storage。 |
-| `internal/storage` | 保存凭据、种子元数据、扫描任务和 torrent 文件索引；原文件写入数据库同目录的 `torrents/`。 |
+| `internal/core/covers.go`、`cover_images.go`、`covercache/` | 代理下载远程封面、等比缩放转 WebP 并持久化缓存。 |
+| `internal/storage` | 保存凭据、种子元数据、扫描任务、封面缓存元数据与 torrent 文件索引；原文件写入数据库同目录的 `torrents/`、`covers/`。 |
 
 ## 列表扫描
 
-首页、手动、CLI 和周期计划复用同一流程。每页解析后批量写入 SQLite，未变化记录不执行 UPSERT；随后消费该站点的持久化订阅队列并执行已启用订阅，再请求下一页。订阅或 qB 错误只记录到任务，不回滚已完成页面。只有首次入库的种子主动补抓 `.torrent`；相同载荷按 SHA-256 复用同一文件，实际读取发现文件缺失时按需重新下载。
+首页、手动、CLI 和周期计划共用同一流程。每页解析后批量写入 SQLite，未变化记录跳过更新。只为首次入库的种子主动缓存 `.torrent`，相同载荷按 SHA-256 复用。已保存页面不因后续抓取失败而回滚。扫描不会向 qB 添加下载，用户可在媒体页单独确认下载。
 
 `incremental` 和 `pages` 都受全局 `max_pages` 限制，默认 3、范围 1–100。增量扫描在连续遇到 5 条既有普通种子时停止；`sticky_level > 0` 的置顶种子正常入库但不参与边界判断。第一页成功解析和写入后会替换该站点的内存置顶快照，置顶等级不写 SQLite。跨页种子按联合键去重，`source_order` 在整个任务内连续。
 
@@ -35,6 +36,15 @@ SQLite 凭据 -> requestpolicy -> fetcher -> parser -> core -> SQLite
 ## 自动签到
 
 站点 JSON 的 `attendance_page_url` 声明签到页面，缺失时使用 `attendance.php`。该地址必须相对站点或与站点同源。每日计划保存到 `site_attendance_schedules`，以 `HH:mm` 和 IANA 时区计算下次执行时间；到期后使用站点现有 Cookie 发起 GET，并与列表扫描共用站点锁。HTTP 2xx 视为完成，失败状态保留到下一次执行，响应正文不持久化。
+
+## 封面持久缓存
+
+- 首次访问 `GET /api/torrents/{site_id}/{torrent_id}/cover` 时，复用站点 Cookie（遵循 `request_rules`）、User-Agent 与 Referer 同步下载远程封面（单次超时 90 秒，原图大小上限 50 MiB）。
+- 仅接受图片内容；解码后高度超过 1440px 时等比缩小，统一编码为 WebP 落盘至 `covers/`，元数据与状态记录在主库 `cover_cache`。
+- 下载失败后的重试间隔从 30 秒逐次翻倍，最长 30 分钟。媒体卡片会在首次失败 35 秒后自动补试一次。源地址变化、下载策略升级或重新保存网络设置后，下一次请求可以立即重试。已有有效缓存继续可用。
+- 站点封面成功响应返回 `ETag`（SHA-256）、`X-Content-Type-Options: nosniff` 与 `Cache-Control: public, max-age=86400`；错误响应返回 `no-store`。
+
+站点没有封面地址、请求失败或图片无效，且没有可复用旧图时，按种子哈希核对 qB 文件。只使用同一任务中完整、大小一致且未越出保存目录的文件。先选 `cover`、`poster`、`folder`、`front` 等封面名称，再尝试其他可解码图片。没有可用图片时，取指定视频或按大小降序尝试可用视频截图。AVIF 通过 FFmpeg 读取静帧。本地回退使用 `private, no-cache`，不写入站点封面缓存，不修改文件选择。没有实际文件时保留占位图。
 
 ## 站点定义
 
@@ -47,4 +57,4 @@ SQLite 凭据 -> requestpolicy -> fetcher -> parser -> core -> SQLite
 - 跨主机默认不发送 Cookie，规则匹配使用完整点分隔域名后缀。
 - 站点响应必须先解析为领域模型，再由 core 持久化。
 - torrent 下载结果必须通过 bencode 和元数据解析后才能保存或发送给 qB。
-- 详情补充、封面和恢复关键词搜索不属于列表扫描，不触发自动订阅。
+- 详情补充、封面和恢复关键词搜索独立于列表扫描。

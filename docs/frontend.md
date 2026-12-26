@@ -1,117 +1,50 @@
-# WebUI 路由与 URL 状态
+# WebUI 路由与状态边界
 
-WebUI 使用 Vue Router History 模式。浏览器版和 Wails 桌面版使用相同的页面路径；页面导航会产生浏览器历史记录，页面内部的筛选、分页和文件路径使用 `replace` 更新当前记录，避免连续操作产生大量历史项。
+WebUI 使用 Vue Router History 模式，浏览器版与 Wails 桌面版共享同一路由表。页面切换写入历史记录，页内筛选、分页和路径切换使用 `replace` 更新当前记录。视觉与组件规范见 [WebUI 美术风格](ui-style.md)。
 
 ## 页面路由
 
 | 路径 | 页面 |
 | --- | --- |
-| `/media` | 媒体库 |
-| `/libraries` | 媒体库目录与剧集管理 |
-| `/libraries/:library_id` | 媒体库内容：子媒体库与扫描媒体 |
-| `/series` | 兼容跳转到 `/libraries` |
+| `/media` | 站点首页，仅展示站点种子（`/` 重定向至此） |
+| `/videos` | 全部视频，合并可用的 qB 文件和已扫描本地视频 |
+| `/libraries` | 媒体库目录与剧集管理（`/series` 兼容重定向至此） |
+| `/libraries/:library_id` | 媒体库内容：直接子媒体库与扫描媒体 |
 | `/play/series/:series_id?path=...` | 本地剧集播放页 |
 | `/play/:site_id/:torrent_id?file=...` | 数据库种子播放页 |
 | `/play/qb/:hash?file=...` | qB 任务播放页 |
 | `/play/file?path=...` | 本机文件播放页 |
-| `/files` | 文件与恢复 |
-| `/subscriptions` | 订阅与筛选 |
-| `/tasks` | 任务 |
-| `/logs` | 当前进程实时日志 |
-| `/settings/sites` | 站点设置 |
+| `/files?path=...` | 文件浏览与任务恢复 |
+| `/logs` | 当前进程实时日志（SSE，缓冲区 2000 条） |
+| `/settings/sites` | 站点凭据、分页扫描、定时扫描与签到（`/settings` 重定向至此） |
+| `/settings/media-libraries` | 媒体库全局字幕扫描周期 |
 | `/settings/network` | 网络代理 |
-| `/settings/llm` | LLM 设置 |
 | `/settings/qbittorrent` | qBittorrent 设置 |
-| `/settings/mihomo` | Mihomo 设置 |
+| `/settings/mihomo` | Mihomo 代理订阅与分流模板 |
 
-`/` 重定向到 `/media`，`/settings` 重定向到 `/settings/sites`。其他未知路径显示 404 页面，不自动改写为首页。直接访问或刷新上述路径时仍停留在对应页面；需要登录时，登录完成后继续显示原路由。
+未知路径显示 404 页面，不自动改写为首页；需要登录时，登录完成后继续返回原目标路由。
 
-## 媒体页查询参数
+## 状态存放边界
 
-媒体页把服务端查询相关的界面状态写入 URL：
-
-| 参数 | 含义 | 默认值与规范化 |
+| 存储位置 | 承载内容 | 约定 |
 | --- | --- | --- |
-| `page` | 页码 | 正整数，默认 `1`；默认值不写入 URL |
-| `page_size` | 每页数量 | 仅允许 `20`、`50`、`100`，默认 `50` |
-| `site` | 站点 ID | 默认全部站点，此时省略 |
-| `q` | 标题、分类或站点搜索词 | 去除首尾空白，空值省略 |
-| `category` | 站点分类 | 可重复；仅选择单站点时保留 |
-| `site_checkbox` | 站点 checkbox | 可重复的 `group:value`；仅选择单站点时保留 |
-| `promotion` | 站点促销状态 | 可重复；仅选择单站点时保留 |
-| `qb_task` | qB 任务关系 | `present` 或 `absent`；默认不筛选并省略 |
-| `qb_progress` | qB 任务进度 | 仅在 `qb_task=present` 时允许 `complete` 或 `incomplete` |
-| `pinned` | 是否包含置顶种子 | `0` 表示不包含；默认包含并省略 |
+| **URL 查询参数** | `/media` 的分页/站点/搜索/筛选条件、`/videos` 的来源/排序/搜索/分页、`/files` 的 `path`、`/play/*` 的 `file` 或 `path` | 默认值与无效组合自动规范化移除；筛选变化重置 `page=1`；`path` 可能暴露本机目录结构，勿公开分享 |
+| **浏览器 `localStorage`** | 媒体卡片布局与宽度、日志视图模式、文件选择器上次目录、可调弹窗宽度 | 仅当前浏览器的纯界面偏好，不写入服务端数据库 |
+| **组件内存状态** | 设置表单草稿、代理订阅输入、弹窗开关、`/files` 内部目录前进/后退栈 | 不进入 URL 或持久化存储 |
+| **服务端 SQLite** | 剧集最后选集、媒体库配置、站点与 qB 设置等跨客户端业务状态 | 通过 HTTP API 持久化 |
 
-例如：
+各功能页的交互细则由对应模块文档单源维护：
 
-```text
-/media?page=3&page_size=20&site=kamept&category=同人AV&site_checkbox=source:全身无码&promotion=pro_free&qb_task=present&qb_progress=incomplete&pinned=0
-```
+- 站点和全部视频的筛选参数、文件归属与自动抓取：[媒体筛选](modules/media-filtering.md)
+- 媒体库层级、剧集集数识别与选集交互：[媒体库与本地剧集](modules/media-library.md)
+- 播放页布局、播放器分派、缩略图与字幕：[媒体播放与缩略图](modules/playback.md)、[视频字幕](modules/subtitles.md)
+- 文件页目录浏览与 qB 任务恢复：[qB 任务恢复](modules/recovery.md)
 
-刷新或直接打开该地址会恢复页码、每页数量、站点、搜索词、站点字段、qB 筛选和置顶开关。任一筛选或每页数量变化时页码重置为 `1`；搜索输入使用 300 ms 防抖。无效值、默认值和不支持的查询参数会被规范化并从 URL 移除。
+## History 路由回退
 
-站点字段筛选只在选择单个站点后启用；“全部站点”状态下按钮禁用，并清除原站点条件。按钮打开较宽的复选下拉框，完整展示站点 `checkboxes` 分组和 `spstate` 促销定义。选中项目后弹层保持展开，便于连续勾选；同一分组内部按 OR 匹配，不同分组之间按 AND 匹配。未勾选表示不限制，重置按钮会清空全部站点字段条件。
+- **Web 服务**（`internal/server/http_helpers.go`）：前端深链接返回 `index.html`，未注册 `/api` 返回 `404`。
+- **Wails 桌面版**（`internal/desktop/assets.go`）：仅对 `GET/HEAD`、接受 HTML、无扩展名且原响应为 `404` 的导航请求回退 `index.html`，不吞掉静态资源、API 或 Runtime 请求。
 
-qB 筛选按钮使用固定的 `qB` 标识和当前筛选摘要。它会打开不会在选择后立即收起的树状复选菜单：默认不勾选任何项并显示全部结果，可直接勾选未添加或已添加；已添加再包含已完成和未完成。父项会联动子项，只选择一个进度时已添加显示半选状态；菜单底部的重置筛选会清空选择并恢复全部结果。菜单选择始终归一化为全部、未添加、已添加、已完成或未完成，以保证后端分页结果准确。“已添加”本身表示全部进度。progress 只使用已有定时同步的内存状态，不因选择筛选而额外请求 qB。首次同步完成前会保留 URL 中的进度选择，但暂时查询全部 qB 任务；同步成功后自动应用。后续断线时继续使用本进程最后一次成功状态并显示提示。定时同步只在任务归属变化或 progress 跨过完成边界时重读筛选页。
+## 代码导航
 
-媒体页读取本地缓存后会提交增量抓取：选择单个站点时只请求该站点；选择默认的“全部站点”时，并发请求所有已保存 Cookie 的站点。每个站点在当前 WebUI 生命周期内只会成功自动提交一次，正在提交的站点也不会重复请求；手动扫描和后台周期计划仍可独立触发。
-
-## 播放页
-
-媒体卡片、文件管理器和剧集都能打开播放页。文件入口会自动判断文件是否属于实时 qB 任务，并继续按 hash 补充数据库种子详情；匹配结果会规范化为数据库种子、qB-only 或本机文件 URL。剧集入口保留 `/play/series/:series_id` 作为规范 URL，通过 `path` 标识当前剧集视频，同时复用相同的文件归属识别。播放路由使用独立外壳，不加载普通 Dashboard 数据，也不会触发媒体页自动抓取。
-
-完整的清单生成、默认选集、播放器分派、源文件读取和路径边界见[媒体播放](modules/playback.md)。
-
-播放页采用连续分栏区块。左侧是媒体画布和可选种子简介；右侧使用“选集 / 种子文件 / 浏览”标签窗格，其中“选集”仅在剧集路由显示，“种子文件”只显示 qB 媒体，“浏览”导航当前目录。浏览标签中的 `..` 可进入父目录，列表使用资源管理器式紧凑行；从选集或浏览窗格切换媒体时保留当前浏览目录，只局部更新播放器及关联信息。右侧下方展示其他可播放种子。纯本机文件没有种子详情和种子文件列表。主文件页、文件选择器以及右侧“种子文件 / 浏览”使用固定尺寸媒体缩略图占位并由浏览器原生懒加载：视频请求按需 JPEG 缓存，图片直接读取对应受控原图、不创建缩略图文件；图片加载取消淡入延迟并使用较高请求优先级，失败时保持对应媒体图标。没有缩略图的目录、音频和普通文件会在同宽首列中居中显示图标，保证同一列表的文件名起点一致；主文件页的普通图标接近缩略图高度，行操作按钮按行高计算尺寸并靠右排列。
-
-## 媒体库与剧集路径状态
-
-`/libraries` 以统一树形行展示所有媒体库，不显示集合或剧集标签，使用文件夹与胶片图标区分。普通媒体库可以创建下级并提供继承设置；父节点候选排除剧集、自身和后代。点击普通媒体库进入 `/libraries/:library_id` 单一内容列表，子媒体库排在扫描媒体之前并通过图标区分；点击剧集直接进入 `/play/series/:series_id` 原选集播放页。父节点扫描会跳过子媒体库负责的目录树。旧 `/series` 自动跳转到媒体库页面。
-
-每个剧集可以独立开关集数识别。开启后只分析同一扫描根目录和相对父目录内的视频；至少 3 个视频且不少于 70% 的文件名在替换某个数字后高度相似、数字近连续时，才为匹配项显示集数。`06v2` 会显示为第 06 集的修订版本。识别结果只用于响应与界面，不写入视频缓存；图片和其他非视频文件不会参与比例计算。
-
-剧集目录既可直接输入，也可通过文件选择浏览器选择。完成后的目录按分隔行展示，完整路径可换行；此时“浏览”只读查看当前目录，双击路径进入编辑状态后才显示可替换目录的“选择”。文件选择浏览器支持目录、文件和只读浏览模式，调用方可传入起始目录；没有指定起始目录时使用当前浏览器 `localStorage` 中记录的上次使用目录。
-
-剧集新增/编辑和文件选择弹窗使用紧凑默认宽度，可拖动右边缘调整，并分别记住当前浏览器中的上次宽度。文件选择弹窗高度固定，目录数量只改变内部列表的滚动范围，不改变弹窗高度。路径和弹窗宽度记录都只属于当前浏览器的界面偏好，不进入服务端数据库。
-
-进入 `/play/series/:series_id` 时再次扫描，并按 URL `path`、上次选集、第一项的顺序选择可用视频，再使用 `replace` 把规范绝对路径写回 URL。暂时不可读目录保留上次缓存但禁用其中视频；可读目录中已经删除的文件会从缓存移除。删除剧集只删除配置和扫描缓存，不删除源目录或视频。
-
-识别成功时，选集卡片以集数为主信息，并从方括号或中文方括号分段中排除多数文件共有的发布组、剧名和技术参数，只保留具有区分度的标题片段；完整文件名仍保留在悬停提示中。识别条件不成立时继续显示原文件名。
-
-## 日志页
-
-`/logs` 显示当前进程内最近日志，不读取或追踪 `logging.file` 指向的历史文件。首次连接由 `GET /api/logs/stream` 返回快照，后续新日志通过同一 SSE 连接实时推送；网络中断时浏览器使用 `EventSource` 自动重连，不提供手动刷新或定时轮询。
-
-页面可在倒序卡片消息和顺序纯文本之间切换，并按 debug、info、warn、error 使用不同颜色。视图模式保存在当前浏览器 `localStorage`，日志缓冲区固定为最近 2000 条；页面可以选择显示最近 200、500、1000 或 2000 条。
-
-播放器实现由 `src/config/mediaPlayer.ts` 的构建配置选择：
-
-- `video` 支持 `artplayer` 或 `native`，默认 `artplayer`。
-- `audio` 支持 `vidstack` 或 `native`，默认 `vidstack`。
-- `image` 固定为轻量原生查看器。
-
-播放路由和三类播放器均懒加载。播放器只消费后端同源源文件 URL，不负责转码；不受浏览器支持的容器或编码会显示加载/解码错误。
-
-当前文件为 MKV 时，清单会附带可用的内嵌文本字幕轨。Artplayer 自动加载 forced、default 或第一条字幕，并在设置面板提供轨道切换；原生视频实现使用 `<track>`。图片型字幕不显示。
-
-## 文件页路径参数
-
-文件页使用 `path` 保存当前浏览目录：
-
-```text
-/files?path=C%3A%2FMedia%2FFilms
-```
-
-页面使用后端返回的规范化路径更新 URL，因此首次打开 `/files` 后也会写入实际根路径。刷新、直接访问带 `path` 的地址、路径输入、双击目录以及文件页内部的前进/后退都会保持输入框、目录内容和 URL 一致。
-
-文件路径变化同样使用 `replace`，目录历史由文件页自身维护；没有可用目录历史时，鼠标侧键交还浏览器处理页面导航。无法读取的路径保留在 URL 中并显示后端错误，便于修正或重试。`path` 会暴露 NexusBridge 所在机器的本地目录结构，不应把包含敏感目录名的地址公开分享。
-
-## 状态边界与路由回退
-
-- 设置表单草稿、订阅页内部标签、弹窗和任务临时状态不进入 URL。
-- 媒体卡片布局、日志视图模式、文件选择浏览器的上次目录、可调弹窗宽度等纯显示或交互偏好保存在浏览器 `localStorage`。
-- Web 服务的 SPA catch-all 对未命中的非 `/api`、`/rss` 路径返回 `index.html`。
-- Wails 只对 `GET/HEAD`、接受 HTML、没有文件扩展名且原响应为 404 的页面导航回退 `index.html`；缺失静态资源、API 和 Runtime 请求不会被前端路由吞掉。
-
-代码入口是 `webui/src/router.ts`、`webui/src/App.vue`、`webui/src/components/MediaView.vue`、`webui/src/components/SeriesView.vue`、`webui/src/components/FilePickerDialog.vue`、`webui/src/components/ResizableModal.vue`、`webui/src/components/PlaybackView.vue`、`webui/src/components/FileManagerView.vue` 和 `webui/src/components/LogsView.vue`；Web 与桌面回退分别位于 `internal/server/http_helpers.go` 和 `internal/desktop/assets.go`。
+核心入口：`webui/src/router.ts`、`webui/src/App.vue`、`webui/src/api.ts`、`webui/src/types.ts`、`webui/src/components/MediaView.vue`、`MediaLibrariesView.vue`、`MediaLibraryDetailView.vue`、`FilePickerDialog.vue`、`ResizableModal.vue`、`PlaybackView.vue`、`FileManagerView.vue`、`LogsView.vue`。

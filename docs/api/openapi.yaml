@@ -3,7 +3,7 @@ info:
   title: NexusBridge HTTP API
   version: 0.1.0
   description: |
-    NexusBridge 后端 HTTP API 契约。当前文件描述已实现接口，前端新需求先写入 docs/api/requests.md。
+    NexusBridge 后端 HTTP API 机器可读契约（唯一精确字段真源）。
 servers:
   - url: http://0.0.0.0:8090
     description: 本地默认服务
@@ -16,24 +16,18 @@ tags:
     description: 本地会话
   - name: sites
     description: 站点和凭据
+  - name: videos
+    description: 全部已下载视频与文件归属
   - name: torrents
     description: 本地种子缓存和手动下载
   - name: series
     description: 本地剧集配置、扫描和播放
   - name: media-libraries
     description: 统一媒体库层级、目录与继承设置
-  - name: rules
-    description: 筛选规则
-  - name: subscriptions
-    description: 自动订阅、站点计划和运行记录
   - name: settings
     description: 应用设置
   - name: qbittorrent
-    description: qBittorrent 同步、分类、标签和下载计划
-  - name: organize
-    description: 下载整理
-  - name: rss
-    description: RSS 预留接口
+    description: qBittorrent 同步、分类、标签和文件管理
 paths:
   /api/health:
     get:
@@ -236,7 +230,7 @@ paths:
           $ref: "#/components/responses/Error"
   /api/site-fetch-jobs:
     get:
-      tags: [sites, subscriptions]
+      tags: [sites]
       summary: 获取持久化站点扫描任务
       parameters:
         - name: site_id
@@ -267,7 +261,7 @@ paths:
     parameters:
       - $ref: "#/components/parameters/SiteID"
     get:
-      tags: [sites, subscriptions]
+      tags: [sites]
       summary: 获取站点周期抓取配置
       responses:
         "200":
@@ -279,7 +273,7 @@ paths:
         "400":
           $ref: "#/components/responses/Error"
     post:
-      tags: [sites, subscriptions]
+      tags: [sites]
       summary: 保存站点周期抓取配置
       requestBody:
         required: true
@@ -294,21 +288,6 @@ paths:
             application/json:
               schema:
                 $ref: "#/components/schemas/SiteSchedule"
-        "400":
-          $ref: "#/components/responses/Error"
-  /api/sites/{site_id}/filter-options:
-    parameters:
-      - $ref: "#/components/parameters/SiteID"
-    get:
-      tags: [sites, rules]
-      summary: 获取单站点规则编辑器的本地筛选选项
-      responses:
-        "200":
-          description: 分类和标签来自已抓取种子，促销来自站点检索定义
-          content:
-            application/json:
-              schema:
-                $ref: "#/components/schemas/RuleFilterOptions"
         "400":
           $ref: "#/components/responses/Error"
   /api/sites/{site_id}/media-filter-options:
@@ -326,11 +305,52 @@ paths:
                 $ref: "#/components/schemas/MediaFilterOptions"
         "404":
           $ref: "#/components/responses/Error"
+  /api/videos:
+    get:
+      tags: [videos]
+      summary: 按文件列出媒体库和已下载的 qB 视频
+      description: 使用已配置目录的扫描缓存与 qB 实时任务清单，按规范化路径去重后筛选、排序、分页。不会扫描新目录。
+      parameters:
+        - name: source
+          in: query
+          description: qb 包括已关联站点和仅 qB 两类。local 只包含确认没有 qB 任务的视频。
+          schema: { type: string, enum: [all, qb, site, qb_only, local], default: all }
+        - name: q
+          in: query
+          schema: { type: string }
+        - name: sort
+          in: query
+          schema: { type: string, enum: [time-desc, time-asc, name-asc, name-desc, size-desc, size-asc], default: time-desc }
+        - name: offset
+          in: query
+          schema: { type: integer, minimum: 0, default: 0 }
+        - name: limit
+          in: query
+          schema: { type: integer, minimum: 1, maximum: 100, default: 24 }
+        - name: refresh
+          in: query
+          description: 重新获取 qB 文件清单，不触发媒体库目录重扫。
+          schema: { type: boolean, default: false }
+      responses:
+        "200":
+          description: 视频列表，任务归属不可确定时附带告警
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/VideoPage"
+        "400":
+          $ref: "#/components/responses/Error"
+        "500":
+          $ref: "#/components/responses/Error"
   /api/torrents:
     get:
       tags: [torrents]
       summary: 分页查询本地种子缓存
       parameters:
+        - name: include_qb_videos
+          in: query
+          description: 兼容旧客户端。可在全部站点按发布时间降序时合并未关联的已完成 qB 视频。站点页不使用此选项。
+          schema: { type: boolean, default: false }
         - name: offset
           in: query
           required: false
@@ -402,6 +422,7 @@ paths:
             enum: [complete, incomplete]
         - name: include_pinned
           in: query
+          description: 开启置顶优先。关闭后全部种子正常排序和分页，总数不变。
           required: false
           schema:
             type: boolean
@@ -1233,6 +1254,77 @@ paths:
                 $ref: "#/components/schemas/QBTorrentStatus"
         "400":
           $ref: "#/components/responses/Error"
+  /api/qb/torrents/{hash}/cover:
+    parameters:
+      - name: hash
+        in: path
+        required: true
+        schema: { type: string, pattern: "^[a-fA-F0-9]{40}([a-fA-F0-9]{24})?$" }
+    get:
+      tags: [qbittorrent]
+      summary: 读取同一 qB 任务内的图片，缺失时回退到本地视频截图
+      parameters:
+        - name: file_index
+          in: query
+          description: 指定回退视频的原始索引。省略时按文件大小降序选择视频。
+          schema: { type: integer, minimum: 0 }
+      responses:
+        "200":
+          description: 已核对的本机图片或 JPEG 截图，使用私有缓存和 ETag
+          content:
+            image/*:
+              schema: { type: string, format: binary }
+        "304":
+          description: 封面未变化
+        "400":
+          $ref: "#/components/responses/Error"
+        "404":
+          $ref: "#/components/responses/Error"
+  /api/qb/torrents/{hash}/files:
+    parameters:
+      - name: hash
+        in: path
+        required: true
+        schema: { type: string }
+    get:
+      tags: [qbittorrent]
+      summary: 获取 qB 实时文件清单
+      responses:
+        "200":
+          description: 文件和优先级
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/QBFileList"
+        "400":
+          $ref: "#/components/responses/Error"
+    post:
+      tags: [qbittorrent]
+      summary: 调整优先级、补选、重新下载或删除指定文件
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [action, files]
+              additionalProperties: false
+              properties:
+                action: { type: string, enum: [priority, download, redownload, delete] }
+                files:
+                  type: array
+                  minItems: 1
+                  items:
+                    $ref: "#/components/schemas/QBFileChange"
+      responses:
+        "200":
+          description: 操作后回读的文件清单
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/QBFileList"
+        "400":
+          $ref: "#/components/responses/Error"
   /api/qb/torrents/{hash}/manage:
     post:
       summary: 提交任务分类或保存目录变更
@@ -1315,7 +1407,7 @@ paths:
       - $ref: "#/components/parameters/TorrentID"
     get:
       tags: [torrents]
-      summary: 使用站点请求规则和凭据代理种子封面图片
+      summary: 优先读取有效站点封面，缺失或失败时按准确哈希回退到任务图片或视频截图
       responses:
         "200":
           description: WebP、JPEG、PNG 等封面图片
@@ -1332,6 +1424,12 @@ paths:
               schema:
                 type: string
                 format: binary
+            image/gif:
+              schema: { type: string, format: binary }
+            image/bmp:
+              schema: { type: string, format: binary }
+        "304":
+          description: 封面未变化
         "404":
           $ref: "#/components/responses/Error"
   /api/torrents/{site_id}/{torrent_id}/download/preview:
@@ -1340,7 +1438,7 @@ paths:
       - $ref: "#/components/parameters/TorrentID"
     post:
       tags: [torrents]
-      summary: 预览手动下载标题整理结果
+      summary: 预览站点原始标题和种子文件清单
       responses:
         "200":
           description: 下载预览
@@ -1365,217 +1463,12 @@ paths:
               $ref: "#/components/schemas/ManualDownloadRequest"
       responses:
         "202":
-          description: 已创建下载任务并执行发送；任务体中的 status 表示实际结果
+          description: 已发送到 qB 或已有相同哈希的种子
           content:
             application/json:
               schema:
-                $ref: "#/components/schemas/DownloadTask"
+                $ref: "#/components/schemas/DownloadResult"
         "400":
-          $ref: "#/components/responses/Error"
-  /api/rules:
-    get:
-      tags: [rules]
-      summary: 获取筛选规则
-      responses:
-        "200":
-          description: 规则列表
-          content:
-            application/json:
-              schema:
-                type: array
-                items:
-                  $ref: "#/components/schemas/Rule"
-        "500":
-          $ref: "#/components/responses/Error"
-    post:
-      tags: [rules]
-      summary: 保存筛选规则
-      requestBody:
-        required: true
-        content:
-          application/json:
-            schema:
-              $ref: "#/components/schemas/Rule"
-      responses:
-        "200":
-          description: 已保存规则
-          content:
-            application/json:
-              schema:
-                $ref: "#/components/schemas/Rule"
-        "400":
-          $ref: "#/components/responses/Error"
-  /api/rules/{rule_name}:
-    parameters:
-      - $ref: "#/components/parameters/RuleName"
-    put:
-      tags: [rules]
-      summary: 更新规则并允许事务级联改名
-      requestBody:
-        required: true
-        content:
-          application/json:
-            schema:
-              $ref: "#/components/schemas/Rule"
-      responses:
-        "200":
-          description: 已更新规则
-          content:
-            application/json:
-              schema:
-                $ref: "#/components/schemas/Rule"
-        "400":
-          $ref: "#/components/responses/Error"
-    delete:
-      tags: [rules]
-      summary: 删除未被订阅引用的筛选规则
-      responses:
-        "200":
-          description: 删除结果
-          content:
-            application/json:
-              schema:
-                $ref: "#/components/schemas/DeleteResult"
-        "400":
-          $ref: "#/components/responses/Error"
-        "404":
-          $ref: "#/components/responses/Error"
-  /api/rules/preview:
-    post:
-      tags: [rules]
-      summary: 使用未保存草稿分页预览数据库种子
-      requestBody:
-        required: true
-        content:
-          application/json:
-            schema:
-              $ref: "#/components/schemas/RulePreviewRequest"
-      responses:
-        "200":
-          description: 只读筛选结果，不抓站、不创建任务且不访问 qB
-          content:
-            application/json:
-              schema:
-                $ref: "#/components/schemas/RulePreviewResult"
-        "400":
-          $ref: "#/components/responses/Error"
-  /api/subscriptions:
-    get:
-      tags: [subscriptions]
-      summary: 获取订阅列表
-      responses:
-        "200":
-          description: 按优先级降序、ID 升序排列的订阅列表
-          content:
-            application/json:
-              schema:
-                type: array
-                items:
-                  $ref: "#/components/schemas/Subscription"
-        "500":
-          $ref: "#/components/responses/Error"
-    post:
-      tags: [subscriptions]
-      summary: 保存订阅
-      requestBody:
-        required: true
-        content:
-          application/json:
-            schema:
-              $ref: "#/components/schemas/Subscription"
-      responses:
-        "200":
-          description: 已保存订阅
-          content:
-            application/json:
-              schema:
-                $ref: "#/components/schemas/Subscription"
-        "400":
-          $ref: "#/components/responses/Error"
-  /api/subscriptions/{subscription_id}:
-    parameters:
-      - $ref: "#/components/parameters/SubscriptionID"
-    delete:
-      tags: [subscriptions]
-      summary: 删除订阅、保留历史任务并释放未处理候选
-      responses:
-        "200":
-          description: 删除结果
-          content:
-            application/json:
-              schema:
-                $ref: "#/components/schemas/DeleteResult"
-        "400":
-          $ref: "#/components/responses/Error"
-        "404":
-          $ref: "#/components/responses/Error"
-  /api/subscriptions/{subscription_id}/preview:
-    parameters:
-      - $ref: "#/components/parameters/SubscriptionID"
-    post:
-      tags: [subscriptions]
-      summary: 预览已保存订阅的命中结果和最终下载计划
-      parameters:
-        - name: limit
-          in: query
-          required: false
-          schema:
-            type: integer
-            minimum: 1
-            default: 100
-      responses:
-        "200":
-          description: 只读预览结果
-          content:
-            application/json:
-              schema:
-                $ref: "#/components/schemas/SubscriptionPreview"
-        "400":
-          $ref: "#/components/responses/Error"
-  /api/subscriptions/{subscription_id}/candidates:
-    parameters:
-      - $ref: "#/components/parameters/SubscriptionID"
-    get:
-      tags: [subscriptions]
-      summary: 获取订阅候选队列
-      parameters:
-        - name: status
-          in: query
-          required: false
-          schema:
-            type: string
-            enum: [unread, processing, processed, failed]
-      responses:
-        "200":
-          description: 候选列表
-          content:
-            application/json:
-              schema:
-                type: array
-                items:
-                  $ref: "#/components/schemas/SubscriptionCandidate"
-        "500":
-          $ref: "#/components/responses/Error"
-  /api/subscription-runs:
-    get:
-      tags: [subscriptions]
-      summary: 获取订阅运行记录
-      parameters:
-        - name: subscription_id
-          in: query
-          required: false
-          schema:
-            type: string
-      responses:
-        "200":
-          description: 最近运行记录
-          content:
-            application/json:
-              schema:
-                type: array
-                items:
-                  $ref: "#/components/schemas/SubscriptionRun"
-        "500":
           $ref: "#/components/responses/Error"
   /api/settings/fetch:
     get:
@@ -1669,35 +1562,6 @@ paths:
                 $ref: "#/components/schemas/QBittorrentConfig"
         "400":
           $ref: "#/components/responses/Error"
-  /api/settings/llm:
-    get:
-      tags: [settings]
-      summary: 获取 LLM 配置
-      responses:
-        "200":
-          description: LLM 配置，API Key 为空
-          content:
-            application/json:
-              schema:
-                $ref: "#/components/schemas/LLMConfig"
-    post:
-      tags: [settings]
-      summary: 保存 LLM 配置
-      requestBody:
-        required: true
-        content:
-          application/json:
-            schema:
-              $ref: "#/components/schemas/LLMConfig"
-      responses:
-        "200":
-          description: 已保存配置，API Key 为空
-          content:
-            application/json:
-              schema:
-                $ref: "#/components/schemas/LLMConfig"
-        "400":
-          $ref: "#/components/responses/Error"
   /api/settings/network:
     get:
       tags: [settings]
@@ -1720,7 +1584,7 @@ paths:
               $ref: "#/components/schemas/NetworkConfig"
       responses:
         "200":
-          description: 已保存网络代理设置
+          description: 已保存网络代理设置，后续请求立即生效
           content:
             application/json:
               schema:
@@ -2052,119 +1916,6 @@ paths:
                 $ref: "#/components/schemas/RecoveryActionResult"
         "400":
           $ref: "#/components/responses/Error"
-  /api/download-tasks:
-    get:
-      tags: [qbittorrent]
-      summary: 获取下载任务
-      responses:
-        "200":
-          description: 下载任务列表
-          content:
-            application/json:
-              schema:
-                type: array
-                items:
-                  $ref: "#/components/schemas/DownloadTask"
-        "500":
-          $ref: "#/components/responses/Error"
-  /api/download-tasks/{task_id}/retry:
-    parameters:
-      - $ref: "#/components/parameters/TaskID"
-    post:
-      tags: [qbittorrent, subscriptions]
-      summary: 使用保存的下载计划快照重试任务
-      responses:
-        "202":
-          description: 重试后的任务状态
-          content:
-            application/json:
-              schema:
-                $ref: "#/components/schemas/DownloadTask"
-        "400":
-          $ref: "#/components/responses/Error"
-  /api/downloads/batch/preview:
-    post:
-      tags: [qbittorrent, subscriptions]
-      summary: 只读预览手动批量下载计划
-      requestBody:
-        required: true
-        content:
-          application/json:
-            schema:
-              $ref: "#/components/schemas/BatchDownloadRequest"
-      responses:
-        "200":
-          description: 重新计算的最终计划，不改变持久化状态
-          content:
-            application/json:
-              schema:
-                $ref: "#/components/schemas/BatchDownloadPreview"
-        "400":
-          $ref: "#/components/responses/Error"
-  /api/downloads/batch:
-    post:
-      tags: [qbittorrent, subscriptions]
-      summary: 执行手动批量下载
-      requestBody:
-        required: true
-        content:
-          application/json:
-            schema:
-              $ref: "#/components/schemas/BatchDownloadRequest"
-      responses:
-        "202":
-          description: 批量执行结果和计划快照任务
-          content:
-            application/json:
-              schema:
-                $ref: "#/components/schemas/BatchDownloadResult"
-        "400":
-          $ref: "#/components/responses/Error"
-  /api/organize-tasks:
-    get:
-      tags: [organize]
-      summary: 获取整理任务
-      responses:
-        "200":
-          description: 整理任务列表
-          content:
-            application/json:
-              schema:
-                type: array
-                items:
-                  $ref: "#/components/schemas/OrganizeTask"
-        "500":
-          $ref: "#/components/responses/Error"
-  /api/organize/pending:
-    post:
-      tags: [organize]
-      summary: 处理待整理任务
-      responses:
-        "200":
-          description: 整理处理结果
-          content:
-            application/json:
-              schema:
-                $ref: "#/components/schemas/OrganizeResult"
-        "500":
-          $ref: "#/components/responses/Error"
-  /rss/{feed_id}:
-    parameters:
-      - name: feed_id
-        in: path
-        required: true
-        schema:
-          type: string
-    get:
-      tags: [rss]
-      summary: RSS 预留接口
-      responses:
-        "501":
-          description: 当前未实现
-          content:
-            text/plain:
-              schema:
-                type: string
 components:
   parameters:
     SiteID:
@@ -2175,24 +1926,6 @@ components:
         type: string
     TorrentID:
       name: torrent_id
-      in: path
-      required: true
-      schema:
-        type: string
-    RuleName:
-      name: rule_name
-      in: path
-      required: true
-      schema:
-        type: string
-    SubscriptionID:
-      name: subscription_id
-      in: path
-      required: true
-      schema:
-        type: string
-    TaskID:
-      name: task_id
       in: path
       required: true
       schema:
@@ -2362,10 +2095,43 @@ components:
         timezone:
           type: string
           example: Asia/Shanghai
+    VideoItem:
+      type: object
+      required: [path, name, size, modified_at, source, cover_url]
+      properties:
+        path: { type: string, description: 本机绝对路径 }
+        name: { type: string }
+        size: { type: integer, format: int64 }
+        modified_at: { type: string, format: date-time }
+        source: { type: string, enum: [site, qb_only, local, unknown] }
+        cover_url: { type: string, description: 站点封面、qB 任务封面或本机视频缩略图的同源地址 }
+        library_id: { type: string }
+        library_name: { type: string }
+        library_kind: { type: string, enum: [collection, series] }
+        site_id: { type: string }
+        torrent_id: { type: string }
+        torrent_title: { type: string }
+        qb_hash: { type: string }
+        qb_name: { type: string }
+        qb_file: { type: string, description: 任务清单中的原始相对文件名 }
+    VideoPage:
+      type: object
+      required: [items, offset, limit, total]
+      properties:
+        items:
+          type: array
+          items:
+            $ref: "#/components/schemas/VideoItem"
+        offset: { type: integer, minimum: 0 }
+        limit: { type: integer, minimum: 1, maximum: 100 }
+        total: { type: integer, minimum: 0 }
+        warning: { type: string }
     Torrent:
       type: object
       required: [id, site_id, title, detail_url, first_seen_at, last_seen_at, source_order, sticky_level, torrent_file_saved]
       properties:
+        qb_video_file: { type: string }
+        qb_thumbnail: { type: string }
         id:
           type: string
         site_id:
@@ -2440,7 +2206,7 @@ components:
         sticky_level:
           type: integer
           minimum: 0
-          description: 当前进程最近一次站点抓取的内存置顶等级；大于 0 时数值较高者优先。
+          description: 启用置顶优先时显示最近一次首页扫描的置顶等级，关闭时为 0。
         torrent_file_saved:
           type: boolean
         info_hash_v1:
@@ -2455,6 +2221,7 @@ components:
       type: object
       required: [items, offset, limit, total]
       properties:
+        qb_video_warning: { type: string }
         items:
           type: array
           items:
@@ -2791,9 +2558,6 @@ components:
         source: { type: string }
         error: { type: string }
         fetched_at: { type: string, format: date-time }
-        task_id: { type: string }
-        task_status: { type: string }
-        rule_name: { type: string }
         hash: { type: string }
         name: { type: string }
         state: { type: string }
@@ -2860,7 +2624,7 @@ components:
           description: pages 模式必填，并且不得超过全局 max_pages。
     SiteFetchJob:
       type: object
-      required: [id, site_id, trigger, mode, requested_pages, status, current_page, pages_fetched, fetched, inserted, changed, matched, download_sent, torrent_files_saved, torrent_files_failed, created_at, updated_at]
+      required: [id, site_id, trigger, mode, requested_pages, status, current_page, pages_fetched, fetched, inserted, changed, torrent_files_saved, torrent_files_failed, created_at, updated_at]
       properties:
         id:
           type: string
@@ -2886,10 +2650,6 @@ components:
           type: integer
         changed:
           type: integer
-        matched:
-          type: integer
-        download_sent:
-          type: integer
         torrent_files_saved:
           type: integer
         torrent_files_failed:
@@ -2911,137 +2671,6 @@ components:
         updated_at:
           type: string
           format: date-time
-    Rule:
-      type: object
-      required: [name, site_ids, site_categories, site_tags, subtitle_tags, title_expression, promotions, min_size, max_size, min_seeders, max_seeders, min_leechers, max_leechers, min_snatches, max_snatches, published_within_minutes, sort_by, sort_direction, action]
-      properties:
-        name:
-          type: string
-          description: 大小写不敏感的唯一标识
-        site_ids:
-          type: array
-          items:
-            type: string
-        site_categories:
-          type: array
-          items:
-            type: string
-        site_tags:
-          type: array
-          items:
-            type: string
-        subtitle_tags:
-          type: array
-          items:
-            type: string
-        promotions:
-          type: array
-          items:
-            type: string
-        title_expression:
-          type: string
-          description: 仅匹配主标题，支持 !、&、|、括号和双引号关键词
-        min_size:
-          type: integer
-          format: int64
-        max_size:
-          type: integer
-          format: int64
-        min_seeders:
-          type: integer
-          minimum: 0
-        max_seeders:
-          type: integer
-          minimum: 0
-        min_leechers:
-          type: integer
-          minimum: 0
-        max_leechers:
-          type: integer
-          minimum: 0
-        min_snatches:
-          type: integer
-          minimum: 0
-        max_snatches:
-          type: integer
-          minimum: 0
-        published_within_minutes:
-          type: integer
-          minimum: 0
-        sort_by:
-          type: string
-          enum: [source_order, published_at, size_bytes, seeders, leechers, snatches]
-          default: source_order
-        sort_direction:
-          type: string
-          enum: [asc, desc]
-          default: asc
-        action:
-          type: string
-          enum: [download]
-    RuleReason:
-      type: object
-      required: [code, message]
-      properties:
-        code:
-          type: string
-          description: 供前端稳定判断的原因代码
-        field:
-          type: string
-        message:
-          type: string
-    RulePreviewRequest:
-      type: object
-      required: [rule]
-      properties:
-        rule:
-          $ref: "#/components/schemas/Rule"
-        site_id:
-          type: string
-        limit:
-          type: integer
-          minimum: 1
-        offset:
-          type: integer
-          minimum: 0
-    RulePreviewItem:
-      type: object
-      required: [torrent, matched, reasons, qb_state]
-      properties:
-        torrent:
-          $ref: "#/components/schemas/Torrent"
-        matched:
-          type: boolean
-        reasons:
-          type: array
-          items:
-            $ref: "#/components/schemas/RuleReason"
-        qb_state:
-          type: string
-          enum: [added, not_added, unknown]
-          description: 仅根据本地 qB 快照和下载任务记录判断
-    RulePreviewResult:
-      type: object
-      required: [evaluated, matched, items, truncated]
-      properties:
-        evaluated:
-          type: integer
-        matched:
-          type: integer
-        items:
-          type: array
-          items:
-            $ref: "#/components/schemas/RulePreviewItem"
-        truncated:
-          type: boolean
-    RuleSelectOption:
-      type: object
-      required: [value, label]
-      properties:
-        value:
-          type: string
-        label:
-          type: string
     MediaFilterOption:
       type: object
       required: [value, label]
@@ -3084,80 +2713,6 @@ components:
           type: array
           items:
             $ref: "#/components/schemas/MediaFilterOption"
-    RuleFilterOptions:
-      type: object
-      required: [site_id, site_categories, site_tags, subtitle_tags, promotions]
-      properties:
-        site_id:
-          type: string
-        site_categories:
-          type: array
-          items:
-            $ref: "#/components/schemas/RuleSelectOption"
-        site_tags:
-          type: array
-          items:
-            $ref: "#/components/schemas/RuleSelectOption"
-        subtitle_tags:
-          type: array
-          items:
-            $ref: "#/components/schemas/RuleSelectOption"
-        promotions:
-          type: array
-          items:
-            $ref: "#/components/schemas/RuleSelectOption"
-    DownloadOptions:
-      type: object
-      required: [qb_category, save_path_template, qb_tags, filename_template, paused, max_concurrent, daily_limit]
-      properties:
-        qb_category:
-          type: string
-        save_path_template:
-          type: string
-        qb_tags:
-          type: array
-          items:
-            type: string
-        filename_template:
-          type: string
-        paused:
-          type: boolean
-        max_concurrent:
-          type: integer
-          minimum: 0
-          description: 0 表示不限
-        daily_limit:
-          type: integer
-          minimum: 0
-          description: 0 表示不限
-    Subscription:
-      type: object
-      required: [id, name, enabled, rule_name, site_ids, priority, download]
-      properties:
-        id:
-          type: string
-        name:
-          type: string
-        enabled:
-          type: boolean
-          default: false
-        rule_name:
-          type: string
-        site_ids:
-          type: array
-          minItems: 1
-          items:
-            type: string
-        priority:
-          type: integer
-        download:
-          $ref: "#/components/schemas/DownloadOptions"
-        created_at:
-          type: string
-          format: date-time
-        updated_at:
-          type: string
-          format: date-time
     SiteSchedule:
       type: object
       required: [enabled, interval_seconds]
@@ -3199,127 +2754,6 @@ components:
           minimum: 60
           maximum: 86400
           multipleOf: 60
-          readOnly: true
-    DownloadPlan:
-      type: object
-      required: [category, save_path, tags, rename, paused, reasons]
-      properties:
-        category:
-          type: string
-        save_path:
-          type: string
-        tags:
-          type: array
-          items:
-            type: string
-        rename:
-          type: string
-        original_name:
-          type: string
-        paused:
-          type: boolean
-        auto_tmm:
-          type: boolean
-        reasons:
-          type: array
-          items:
-            $ref: "#/components/schemas/RuleReason"
-    SubscriptionPreviewItem:
-      type: object
-      required: [torrent, matched, eligible, reasons, plan]
-      properties:
-        torrent:
-          $ref: "#/components/schemas/Torrent"
-        matched:
-          type: boolean
-        eligible:
-          type: boolean
-        reasons:
-          type: array
-          items:
-            $ref: "#/components/schemas/RuleReason"
-        plan:
-          $ref: "#/components/schemas/DownloadPlan"
-    SubscriptionPreview:
-      type: object
-      required: [subscription_id, evaluated, matched, eligible, items]
-      properties:
-        subscription_id:
-          type: string
-        evaluated:
-          type: integer
-        matched:
-          type: integer
-        eligible:
-          type: integer
-        items:
-          type: array
-          items:
-            $ref: "#/components/schemas/SubscriptionPreviewItem"
-    SubscriptionCandidate:
-      type: object
-      required: [site_id, torrent_id, subscription_id, rule_name, status, source_order, created_at, updated_at]
-      properties:
-        site_id:
-          type: string
-        torrent_id:
-          type: string
-        subscription_id:
-          type: string
-        rule_name:
-          type: string
-        status:
-          type: string
-          enum: [unread, processing, processed, failed]
-        source_order:
-          type: integer
-        reason_code:
-          type: string
-        created_at:
-          type: string
-          format: date-time
-        updated_at:
-          type: string
-          format: date-time
-    SubscriptionRun:
-      type: object
-      required: [id, trigger, status, fetched, inserted, matched, attempted, sent, exists, failed, skipped, started_at]
-      properties:
-        id:
-          type: string
-        subscription_id:
-          type: string
-        site_id:
-          type: string
-        trigger:
-          type: string
-          enum: [manual, homepage, scheduled, manual-batch]
-        status:
-          type: string
-        fetched:
-          type: integer
-        inserted:
-          type: integer
-        matched:
-          type: integer
-        attempted:
-          type: integer
-        sent:
-          type: integer
-        exists:
-          type: integer
-        failed:
-          type: integer
-        skipped:
-          type: integer
-        error:
-          type: string
-        started_at:
-          type: string
-          format: date-time
-        finished_at:
-          type: string
-          format: date-time
     QBCategory:
       type: object
       required: [name, save_path]
@@ -3741,56 +3175,6 @@ components:
           type: array
           items:
             $ref: "#/components/schemas/RecoveryBatchItemResult"
-    TorrentKey:
-      type: object
-      required: [site_id, torrent_id]
-      properties:
-        site_id:
-          type: string
-        torrent_id:
-          type: string
-    BatchDownloadRequest:
-      type: object
-      required: [torrents]
-      properties:
-        torrents:
-          type: array
-          minItems: 1
-          items:
-            $ref: "#/components/schemas/TorrentKey"
-        subscription_id:
-          type: string
-        options:
-          $ref: "#/components/schemas/DownloadOptions"
-      oneOf:
-        - required: [subscription_id]
-        - required: [options]
-    BatchDownloadPreview:
-      type: object
-      required: [items]
-      properties:
-        items:
-          type: array
-          items:
-            $ref: "#/components/schemas/SubscriptionPreviewItem"
-    BatchDownloadResult:
-      type: object
-      required: [attempted, sent, exists, failed, skipped, tasks]
-      properties:
-        attempted:
-          type: integer
-        sent:
-          type: integer
-        exists:
-          type: integer
-        failed:
-          type: integer
-        skipped:
-          type: integer
-        tasks:
-          type: array
-          items:
-            $ref: "#/components/schemas/DownloadTask"
     QBittorrentConfig:
       type: object
       required: [auth_mode, url, api_key, username, user_id, password, category, tags, auto_sync, sync_interval_seconds, inactive_sync_interval_seconds, disconnected_sync_interval_seconds]
@@ -3830,17 +3214,6 @@ components:
           type: integer
           minimum: 15
           maximum: 600
-    LLMConfig:
-      type: object
-      required: [base_url, api_key, model]
-      properties:
-        base_url:
-          type: string
-        api_key:
-          type: string
-          description: 响应中为空；请求为空时保留已保存值。
-        model:
-          type: string
     NetworkConfig:
       type: object
       required: [mode, proxy_url, no_proxy]
@@ -3864,8 +3237,10 @@ components:
           type: boolean
     MihomoSettings:
       type: object
-      required: [config_dir, default_config_dir, config_path, providers]
+      required: [config_dir, default_config_dir, config_path, config_exists, providers]
       properties:
+        config_exists: { type: boolean }
+        backup_path: { type: string }
         config_dir:
           type: string
         default_config_dir:
@@ -3886,104 +3261,87 @@ components:
       type: object
       required: [config_dir, name, url]
       properties:
+        kind:
+          type: string
+          enum: [monthly, quota]
+          description: 按月或定量计费。兼容旧客户端时可省略。
+        template_source: { type: string, enum: [builtin, github], default: builtin }
+        apply_template:
+          type: boolean
+          default: false
+          description: 允许创建配置或备份后替换分流和 DNS
         config_dir:
           type: string
         name:
           type: string
         url:
+          writeOnly: true
           type: string
           format: uri
-    ManualDownloadRequest:
+    QBFile:
       type: object
+      required: [index, name, size, priority, progress, video, available]
       properties:
-        formatted_title:
-          type: string
-    DownloadPreview:
+        index: { type: integer, minimum: 0 }
+        name: { type: string }
+        size: { type: integer, format: int64, minimum: 0 }
+        priority: { type: integer }
+        progress: { type: number }
+        video: { type: boolean }
+        available: { type: boolean }
+    QBFileChange:
       type: object
-      required: [site_id, torrent_id, original_title, formatted_title, download_url]
+      required: [index, name, size]
       properties:
-        site_id:
-          type: string
-        torrent_id:
-          type: string
-        original_title:
-          type: string
-        formatted_title:
-          type: string
-        download_url:
-          type: string
-        llm_response:
-          type: string
-    DownloadTask:
+        index: { type: integer, minimum: 0 }
+        name: { type: string }
+        size: { type: integer, format: int64, minimum: 0 }
+        priority: { type: integer, enum: [0, 1, 6, 7] }
+    QBFileList:
       type: object
-      required: [id, site_id, torrent_id, rule_name, status, torrent_title, download_url, paused, attempt_count, retry_count, created_at, updated_at]
+      required: [hash, name, state, files]
       properties:
-        id:
-          type: string
-        site_id:
-          type: string
-        torrent_id:
-          type: string
-        rule_name:
-          type: string
-        subscription_id:
-          type: string
-        trigger:
-          type: string
-        status:
-          type: string
-          description: pending、processing、sent、exists、failed 或 skipped
-        torrent_title:
-          type: string
-        download_url:
-          type: string
-        qb_hash:
-          type: string
-        error:
-          type: string
-        content_path:
-          type: string
-        category:
-          type: string
-        save_path:
-          type: string
-        tags:
+        hash: { type: string }
+        name: { type: string }
+        state: { type: string }
+        files:
           type: array
           items:
-            type: string
-        rename:
-          type: string
-        paused:
-          type: boolean
-        reason_code:
-          type: string
-        attempt_count:
-          type: integer
-        retry_count:
-          type: integer
-        last_attempt_at:
-          type: string
-          format: date-time
-        sent_at:
-          type: string
-          format: date-time
-        created_at:
-          type: string
-          format: date-time
-        updated_at:
-          type: string
-          format: date-time
+            $ref: "#/components/schemas/QBFile"
+    ManualDownloadRequest:
+      type: object
+      description: 空请求下载全部。选择文件或指定其他选项时必须提交完整预览哈希和非空文件选择。
+      properties:
+        info_hash: { type: string }
+        paused: { type: boolean }
+        category: { type: string }
+        save_path: { type: string }
+        files:
+          type: array
+          minItems: 1
+          items:
+            $ref: "#/components/schemas/QBFileChange"
+    DownloadPreview:
+      type: object
+      required: [site_id, torrent_id, original_title, info_hash, files]
+      properties:
+        site_id: { type: string }
+        torrent_id: { type: string }
+        original_title: { type: string }
+        info_hash: { type: string }
+        files:
+          type: array
+          items:
+            $ref: "#/components/schemas/QBFile"
+    DownloadResult:
+      type: object
+      required: [status, qb_hash]
+      properties:
+        status: { type: string, enum: [sent, exists] }
+        qb_hash: { type: string }
     QBSyncResult:
       type: object
-      required: [completed, organize_created]
       properties:
-        completed:
-          type: integer
-        organize_created:
-          type: integer
-        checked: { type: integer }
-        linked: { type: integer }
-        missing: { type: integer }
         torrent_matched: { type: integer }
         torrent_updated: { type: integer }
         torrent_removed: { type: integer }
@@ -3998,8 +3356,9 @@ components:
           $ref: "#/components/schemas/QBTorrentStatus"
     QBPollResult:
       type: object
-      required: [rid, full_update, connected, updated, removed, updates]
+      required: [rid, video_revision, full_update, connected, updated, removed, updates]
       properties:
+        video_revision: { type: integer }
         rid: { type: integer }
         full_update: { type: boolean }
         connected: { type: boolean }
@@ -4009,45 +3368,3 @@ components:
           type: array
           items:
             $ref: "#/components/schemas/QBTorrentUpdate"
-    OrganizeTask:
-      type: object
-      required: [id, download_task_id, status, title, source_path, created_at, updated_at]
-      properties:
-        id:
-          type: string
-        download_task_id:
-          type: string
-        status:
-          type: string
-        title:
-          type: string
-        source_path:
-          type: string
-        relative_dir:
-          type: string
-        filename:
-          type: string
-        target_path:
-          type: string
-        llm_response:
-          type: string
-        confidence:
-          type: number
-        error:
-          type: string
-        created_at:
-          type: string
-          format: date-time
-        updated_at:
-          type: string
-          format: date-time
-    OrganizeResult:
-      type: object
-      required: [processed, failed, dry_run]
-      properties:
-        processed:
-          type: integer
-        failed:
-          type: integer
-        dry_run:
-          type: boolean

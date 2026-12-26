@@ -1,6 +1,6 @@
 # NexusBridge
 
-NexusBridge 是一个面向 NexusPHP 站点和 qBittorrent 的跨平台管理工具，用于检索与持久化种子、同步下载状态、按规则自动添加任务，以及从保留的本地文件恢复被误删的 qB 任务。
+NexusBridge 是一个跨平台媒体管理器。它把本机媒体库、NexusPHP 站点和 qBittorrent 放在同一个界面中，支持浏览、播放、选择下载和恢复做种，也能设置网络代理和导入 Mihomo 订阅。
 
 项目提供两种发布形态：
 
@@ -15,32 +15,25 @@ NexusBridge 是一个面向 NexusPHP 站点和 qBittorrent 的跨平台管理工
 
 - 通过 JSON 站点定义适配 NexusPHP 站点，站点运行时配置来自 `sites_dir`。
 - 抓取并持久化种子列表、详情和 `.torrent` 文件。
-- 将站点种子与 qBittorrent 任务状态同步到本地 SQLite。
+- 自动或手动扫描只更新站点目录和种子文件。qB 的稳定关联保存在 SQLite，进度与速度由后端增量同步。
 - 在 WebUI 中按站点、站点分类、促销和 qB 任务状态筛选媒体，查看下载状态并启动或停止 qB 任务。
-- 从媒体页或文件页播放 NexusBridge 所在机器上的源文件，支持浏览器 Range 请求、MKV 内嵌文本字幕和手动关联外挂字幕，不进行转码；ASS/SSA 优先使用 JASSUB/libass 渲染，并保留 WebVTT 回退。
+- 从站点、全部视频或文件页播放 NexusBridge 所在机器上的源文件，支持浏览器 Range 请求、MKV 内嵌文本字幕和手动关联外挂字幕，不进行转码；ASS/SSA 优先使用 JASSUB/libass 渲染，并保留 WebVTT 回退。
 - 可把本机目录组织为任意层级的媒体库，子库继承父库设置；剧集作为叶子媒体库保留视频扫描、最后选集恢复和保守的集数识别。
 - 文件浏览器和播放列表按需显示视频缩略图或原图片预览；视频缩略图由 FFprobe/FFmpeg 首次请求时生成并缓存。
-- 删除 qB 任务使用下拉按钮，默认一键删除整个任务及下载文件；下拉可选仅删除任务并保留文件，不再二次确认。
+- “全部视频”按实际文件合并 qB 视频和媒体库扫描结果，支持来源筛选、搜索和排序。站点封面不可用时先尝试任务内图片，再取视频截图。
+- 可以按文件选择下载、调整优先级、补选和删除，也可以仅移除 qB 任务并保留文件。
 - WebUI 可实时查看当前进程最近日志，并在卡片消息与带等级颜色的纯文本视图之间切换。
 
-### 规则与订阅自动化
+### 代理设置
 
-- 筛选规则支持站点、分类、标签、关键词、促销、大小、做种/下载/完成数和发布时间等条件。
-- 订阅可为命中的种子设置 qB 分类、保存路径、标签、名称、暂停状态和配额。
-- 支持手动预览、批量确认和周期执行，预览会展示最终下载计划及阻塞原因。
-- 站点周期和订阅默认关闭，需要用户显式启用。
+- 网络代理可选系统代理、手动代理或直连，支持配置绕过规则。
+- 在“设置 / Mihomo”中按月或定量导入代理订阅，可用内置模板或手动选择 [GitHub 发布版](https://github.com/Huffer342-WSH/routing-rules/blob/configs/mihomo-provider-template.yaml)。默认只追加 Provider。选择同时更新分流时，应用会先备份现有配置。详见[配置说明](docs/config.md#mihomo-代理订阅)。
 
 ### 文件浏览与 qB 任务恢复
 
-- “文件”页可浏览 NexusBridge 所在机器的文件与目录，并标记已归属 qB 的内容。
-- qB 任务被误删但本地数据仍存在时，可从本地数据库、站点搜索或直接 torrent URL 查找恢复候选。
-- 三种来源都要求所选文件或目录与 torrent 的完整文件大小多重集合一致；数据库使用倒排索引缩小候选，旧数据由用户在文件页手动重建一次，之后保存、覆盖或删除 torrent BLOB 时自动维护。
-- 恢复不会移动、复制或重命名磁盘文件；任务暂停且跳过初始校验添加，再通过 qB `renameFile` 把任务路径映射到现有结构。只有强制校验确认 100% 完成才开始做种；失败时保留唯一暂停任务，用户可选择仍然启动或仅删除任务并保留文件。
-- 高级扫描先只读返回候选；网页搜索默认关闭，用户可显式启用。预览后可一次确认串行自动恢复全部唯一候选，失败项单独报告且不会阻断后续任务。
-
-> 当前站点恢复会合并最多 5 个名称变体的第一页结果，并先按站点展示总大小的容差缩小 torrent 文件下载范围；多页检索与搜索记录持久化尚待完成。
-
-完整流程、分类路径继承和失败处理见 [qB 任务恢复文档](docs/modules/recovery.md)。版本变化见 [CHANGELOG.md](CHANGELOG.md)。
+- “文件”页可浏览 NexusBridge 所在机器的文件与目录，按 qB 实时文件清单精确标记已归属内容，并支持管理任务分类、保存位置与删除。
+- qB 任务被误删但本地文件完整保留时，可通过本地数据库大小签名、站点搜索或直接 torrent URL 匹配恢复候选；支持单条目恢复和当前目录只读扫描后的一次确认批量恢复。
+- 恢复过程不移动或重命名磁盘文件，而是暂停添加任务并通过 qB `renameFile` 映射内部路径，强制校验 100% 完成后自动开始做种。详见 [qB 任务恢复文档](docs/modules/recovery.md) 与 [CHANGELOG.md](CHANGELOG.md)。
 
 ## 面向用户：安装与使用
 
@@ -121,14 +114,14 @@ docker compose -f docker/compose.yaml logs -f nexusbridge
 - `NEXUSBRIDGE_DATA_DIR`：临时覆盖默认数据目录。
 - `--config path/to/config.json`：显式选择主配置，并以该文件所在目录作为相对路径的数据根目录。
 
-> 当前规则模型升级不保留旧 SQLite 数据库兼容性。从旧版本升级时，请先备份数据，再按需要重新初始化数据库。
+> 当前版本忽略旧的标题整理、筛选规则和媒体订阅配置。已有数据库中的相关记录保留，应用不再执行自动下载、重试或整理。qB 中已有的下载和做种继续由 qB 管理。
 
 ### 基本使用流程
 
 1. 在“设置 / 站点”配置站点定义与访问信息。
 2. 在“设置 / qBittorrent”配置 qB WebAPI 连接。
-3. 抓取站点数据，在“媒体”页查看种子和 qB 状态。
-4. 根据需要创建筛选规则和订阅，先预览命中与下载计划，再执行或启用周期。
+3. 抓取站点数据，在“站点”页查看种子和 qB 状态。
+4. 在“站点”页预览种子并选择文件，确认发送到 qB。需要定期更新目录时，在“设置 / 站点”中启用定时扫描。
 5. 需要恢复任务时，在“文件”页选择已保留的文件或目录，先查看候选和诊断；也可扫描当前目录，选择是否启用网页搜索后一次确认自动恢复全部唯一候选。
 
 不要把站点 Cookie、qB 密码、API Key 或 passkey 提交到仓库。
@@ -171,7 +164,7 @@ cd webui
 pnpm run dev
 ```
 
-后端默认监听 `0.0.0.0:8090`；Vite 默认使用 `http://127.0.0.1:5173`，并代理 `/api` 和 `/rss`。
+后端默认监听 `0.0.0.0:8090`。Vite 默认使用 `http://127.0.0.1:5173`，将 `/api` 请求代理至本机后端。
 
 #### Desktop 桌面版
 
@@ -187,22 +180,17 @@ Wails 会启动桌面壳和前端开发服务。桌面入口、资源和平台�
 go run ./cmd/nexusbridge config check
 go run ./cmd/nexusbridge fetch <site>
 go run ./cmd/nexusbridge qb sync
-go run ./cmd/nexusbridge organize pending
 ```
 
-`serve` 会启动已显式启用的站点计划；计划无论是否存在启用订阅都会按时抓取，抓取后仅由已启用订阅消费候选。`fetch` 使用统一的增量分页流程，逐页持久化新种子、消费订阅队列并按现有配额和幂等规则发送到 qB；单次命令结束后不保留后台调度器。
+`serve` 启动已启用的站点扫描与签到计划。`fetch` 执行一次增量分页扫描。`qb sync` 按种子哈希刷新 qB 关联和状态。
 
 ### 测试
 
 ```sh
-go test ./...
-go vet ./...
-cd webui
-pnpm run build
-pnpm run test:e2e
+python scripts/test.py all
 ```
 
-真实站点、qBittorrent、LLM 和恢复闭环测试必须通过环境变量和本地输入显式启用。具体命令与安全约束见 [docs/testing.md](docs/testing.md)。
+快速离线检查使用 `python scripts/test.py go`。全量检查包含生产构建、本机双 qB 和连接实际后端的浏览器测试。工具准备和使用说明见[本地测试约束](docs/testing.md#本地测试约束)。
 
 ### 本地构建
 
@@ -255,51 +243,15 @@ Linux CI 会通过 `--install-system-deps` 安装桌面构建依赖；本地环�
 
 ### 使用 act 在 Windows 本地打包
 
-安装 `act` 并启动 Docker Desktop 的 Linux 容器模式后，可以在 PowerShell 中复用同一份 GitHub Actions workflow：
+安装 `act` 并启用 Docker Desktop 的 Linux 容器模式后，可在 PowerShell 中复用同一份 GitHub Actions workflow 本地构建并输出压缩包到 `dist/`（不创建 tag 或 Release）：
 
 ```powershell
-# 只检查 workflow 和 runner 映射
-.\scripts\ci\run-act.ps1 -Job linux-arm64 -DryRun
-
-# 通过 ARM64 Linux 容器仿真构建 Linux aarch64
-.\scripts\ci\run-act.ps1 -Job linux-arm64
-
-# 构建 Linux amd64
-.\scripts\ci\run-act.ps1 -Job linux-amd64
+.\scripts\ci\run-act.ps1 -Job linux-arm64 -DryRun  # 检查 workflow 与 runner 映射
+.\scripts\ci\run-act.ps1 -Job linux-arm64          # 构建 Linux aarch64（Desktop + WebUI）
+.\scripts\ci\run-act.ps1 -Job linux-amd64          # 构建 Linux amd64
 ```
 
-本地 runner 镜像由 `scripts/ci/act-runner.Dockerfile` 首次自动构建。`.actrc` 将 Ubuntu runner 映射到本地 amd64/arm64 镜像，并复用容器与工具缓存。Windows x86-64 主机使用 Docker Desktop/QEMU 运行 ARM64 容器，速度会明显慢于 GitHub 原生 `ubuntu-24.04-arm` runner。
-
-脚本在正式运行 ARM64 job 前会先验证 Docker Desktop 的 ARM64 容器执行能力。若提示无法执行 ARM64 Linux 容器，请重启 Docker Desktop、确认正在使用 Linux 容器模式，并运行以下命令；正常输出应为 `aarch64`：
-
-```powershell
-docker run --rm --platform linux/arm64 ubuntu:24.04 uname -m
-```
-
-若基础镜像检查正常，但本地 runner 镜像检查失败，可强制重建 runner：
-
-```powershell
-.\scripts\ci\run-act.ps1 -Job linux-arm64 -RebuildRunner
-```
-
-构建完成后，产物位于仓库根目录的 `dist/`：
-
-- Desktop 桌面版：`dist/nexusbridge-desktop-linux-aarch64.tar.gz`
-- WebUI/CLI 服务版：`dist/nexusbridge-webui-linux-aarch64.tar.gz`
-
-如需使用主机 HTTP 代理，从容器内通过 `host.docker.internal` 访问：
-
-```powershell
-.\scripts\ci\run-act.ps1 -Job linux-arm64 -ProxyUrl http://host.docker.internal:7890
-```
-
-如果 workflow 已成功构建，但产物复制阶段被中断，可以不重新编译，直接收集复用容器中的产物：
-
-```powershell
-.\scripts\ci\run-act.ps1 -Job linux-arm64 -CollectOnly
-```
-
-默认指令不会绕过 PowerShell 执行策略。如果 `.ps1` 被策略拦截，先确认脚本可信，再为当前用户启用 `RemoteSigned`，或仅对单次命令显式使用 `-ExecutionPolicy Bypass`。后者不是 `act` 的必需参数。
+代理传入、ARM64 QEMU 故障排查、重建 runner 与 `-CollectOnly` 详见 [本地 GitHub Actions 打包](docs/testing.md#本地-github-actions-打包)。
 
 ## 更多文档
 
