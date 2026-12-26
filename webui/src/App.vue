@@ -144,7 +144,11 @@ let qbVideoRevision: number | undefined;
 let filteredPageReloadQueued = false;
 let torrentPageRequestVersion = 0;
 const autoFetchedSites = new Set<string>();
-const autoFetchingSites = new Set<string>();
+const fetchingSites = ref(new Set<string>());
+const fetchingLatest = computed(() => {
+  const siteID = mediaQuery.value.site_id;
+  return siteID ? fetchingSites.value.has(siteID) : fetchingSites.value.size > 0;
+});
 
 const showLogin = computed(() => session.value?.requires_login && !loggedIn.value);
 const activePage = computed(() => route.meta.page as PageKey | 'playback' | 'not-found');
@@ -166,7 +170,6 @@ const currentViewProps = computed<Record<string, unknown>>(() => {
         torrents: torrents.value,
         total: torrentTotal.value,
         loading: loading.value,
-        qbSyncing: qbSyncing.value,
         qbActioning: qbActioning.value,
         qbConnected: qbConnected.value,
         qbStatusReady: qbStatusReady.value,
@@ -204,7 +207,6 @@ const currentViewListeners = computed((): Record<string, CallableFunction> => {
     case 'media':
       return {
         download: openDownloadDialog,
-        syncQb: syncQBittorrent,
         controlQb: controlTorrentQB,
         queryChange: handleMediaQueryChange,
       };
@@ -423,7 +425,7 @@ async function refresh(clearMessage = true) {
     qbConfig.value = { ...qbData, auth_mode: qbData.auth_mode ?? 'uid' };
     qbTagsText.value = qbData.tags?.join(', ') ?? '';
     networkConfig.value = networkData;
-    if (activePage.value === 'media') void triggerMediaAutoFetch(mediaQuery.value.site_id);
+    if (activePage.value === 'media') void triggerMediaFetch(mediaQuery.value.site_id);
   } catch (error) {
     message.value = error instanceof Error ? error.message : 'Failed to load dashboard data';
   } finally {
@@ -469,8 +471,16 @@ async function loadTorrentPage(query: TorrentPageQuery = mediaQuery.value) {
 
 const { merge: mergeFetchJobs, monitor: monitorFetchJob } = useSiteFetchJobs({
   jobs: fetchJobs,
+  onSettled: (siteID, job) => {
+    if (!fetchingSites.value.delete(siteID) || activePage.value !== 'media') return;
+    if (!job || job.status !== 'completed') {
+      const name = sites.value.find((site) => site.id === siteID)?.name ?? siteID;
+      floatingMessage.warning(name + (job ? ' 抓取异常，请查看扫描记录' : ' 无法获取扫描状态'));
+    }
+  },
   onCompleted: async (siteID) => {
-    if (!mediaQuery.value.site_id || mediaQuery.value.site_id === siteID) await loadTorrentPage();
+    if (activePage.value === 'media' && (!mediaQuery.value.site_id || mediaQuery.value.site_id === siteID))
+      await loadTorrentPage();
   },
 });
 
@@ -481,39 +491,45 @@ async function startSiteFetch(siteID: string, request: SiteFetchRequest, trigger
   return job;
 }
 
-/** 并发提交媒体页当前范围内尚未触发的站点抓取。 */
-async function triggerMediaAutoFetch(siteID?: string) {
-  const candidates = siteID ? sites.value.filter((site) => site.id === siteID) : sites.value;
-  const eligibleSites = candidates.filter(
-    (site) => site.has_cookie && !autoFetchedSites.has(site.id) && !autoFetchingSites.has(site.id),
+/** 手动增量抓取允许再次扫描，首页自动抓取每个站点只提交一次。 */
+async function triggerMediaFetch(siteID?: string, manual = false) {
+  const eligibleSites = sites.value.filter(
+    (site) =>
+      (!siteID || site.id === siteID) &&
+      site.has_cookie &&
+      !fetchingSites.value.has(site.id) &&
+      (manual || !autoFetchedSites.has(site.id)),
   );
-  if (!eligibleSites.length) return;
+  if (!eligibleSites.length) {
+    if (manual) message.value = '请先在站点设置中配置 Cookie';
+    return;
+  }
 
   const results = await Promise.allSettled(
     eligibleSites.map(async (site) => {
-      autoFetchingSites.add(site.id);
+      fetchingSites.value.add(site.id);
       try {
-        await startSiteFetch(site.id, { mode: 'incremental' }, 'homepage');
+        await startSiteFetch(site.id, { mode: 'incremental' }, manual ? 'manual' : 'homepage');
         autoFetchedSites.add(site.id);
-      } finally {
-        autoFetchingSites.delete(site.id);
+      } catch (error) {
+        fetchingSites.value.delete(site.id);
+        throw error;
       }
     }),
   );
   const failures = results.flatMap((result, index) => {
     if (result.status === 'fulfilled') return [];
-    const error = result.reason instanceof Error ? result.reason.message : '首页自动抓取失败';
-    return [`${eligibleSites[index].name}: ${error}`];
+    const error = result.reason instanceof Error ? result.reason.message : '抓取提交失败';
+    return [`${eligibleSites[index].name}：${error}`];
   });
-  if (failures.length) {
-    message.value = siteID ? failures[0] : `部分站点自动抓取提交失败：${failures.join('；')}`;
-  }
+  if (failures.length) floatingMessage.warning(failures.join('；'));
+  else if (manual) message.value = `正在获取 ${eligibleSites.length} 个站点的最新种子`;
 }
 
 /** 响应媒体分页、筛选和首页自动抓取。 */
 async function handleMediaQueryChange(query: Omit<TorrentPageQuery, 'sort_by' | 'sort_direction'>) {
   await loadTorrentPage({ ...query, sort_by: 'published_at', sort_direction: 'desc' });
-  await triggerMediaAutoFetch(query.site_id);
+  await triggerMediaFetch(query.site_id);
 }
 
 /** 登录需要鉴权的本地服务。 */
@@ -842,7 +858,23 @@ watch(isPlaybackLayout, (playbackLayout, previous) => {
       </NLayoutSider>
 
       <NLayout>
-        <NLayoutHeader class="app-header" bordered>
+        <NLayoutHeader v-if="activePage === 'media' && !showLogin" class="app-header media-header" bordered>
+          <div class="media-heading">
+            <h2>{{ currentTitle }}</h2>
+            <span class="muted">{{ torrentTotal.toLocaleString() }} 条</span>
+          </div>
+          <NButton secondary :loading="qbSyncing" @click="syncQBittorrent">同步 qB</NButton>
+          <NButton
+            type="primary"
+            :loading="fetchingLatest"
+            :disabled="loading"
+            @click="triggerMediaFetch(mediaQuery.site_id, true)"
+          >
+            <template #icon><NIcon :component="RefreshCw" /></template>
+            获取最新
+          </NButton>
+        </NLayoutHeader>
+        <NLayoutHeader v-else class="app-header" bordered>
           <div class="brand-block mobile-brand">
             <NIcon :component="Database" size="26" class="brand-icon" />
             <div>

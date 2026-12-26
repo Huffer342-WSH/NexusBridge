@@ -7,6 +7,27 @@ test.beforeEach(async ({ request }) => {
   expect(await fixture.text()).toBe(process.env.NB_TEST_HASH);
 });
 
+test('站点工具栏在宽屏和窄屏均能完整显示，搜索可清空', async ({ page }) => {
+  await page.goto('/media');
+  const search = page.getByPlaceholder('搜索标题、分类或站点');
+  await expect(page.getByRole('heading', { name: '站点', exact: true })).toHaveCount(1);
+  await page.getByRole('button', { name: '获取最新' }).click();
+  await expect(page.getByText('请先在站点设置中配置 Cookie')).toBeVisible();
+  for (const width of [1440, 830, 375]) {
+    await page.setViewportSize({ width, height: 800 });
+    await expect(search).toBeInViewport();
+    await expect(page.getByRole('button', { name: '同步 qB' })).toBeInViewport();
+    await expect(page.getByRole('switch', { name: '置顶优先' })).toBeInViewport();
+    const toolbar = page.getByRole('search', { name: '站点搜索与筛选' });
+    expect(await toolbar.evaluate((el) => el.scrollWidth <= el.clientWidth)).toBe(true);
+  }
+  await expect(page.locator('.media-item')).toHaveCount(1);
+  await search.fill('no-matching-local-torrent');
+  await expect(page.locator('.media-item')).toHaveCount(0);
+  await search.clear();
+  await expect(page.locator('.media-item')).toHaveCount(1);
+});
+
 test('同排卡片撑高时标题和标签仍紧跟封面', async ({ page }) => {
   await page.goto('/media');
   const card = page.locator('.media-layout-card .media-item').first();
@@ -35,6 +56,17 @@ test('预览和管理下载文件，返回媒体页时立即请求 qB 状态', a
   await page.getByText('添加后保持暂停', { exact: true }).click();
   await page.getByRole('button', { name: '发送到 qBittorrent' }).click();
   await expect(page.getByRole('button', { name: '恢复 Local browser' })).toBeVisible({ timeout: 15000 });
+  const details = page.locator('.media-metrics').getByRole('button');
+  const remove = page.getByRole('button', { name: '选择删除方式' });
+  await expect(remove).toBeHidden();
+  await details.hover();
+  await expect(page.getByText(/^评论 /)).toBeVisible();
+  await expect(remove).toBeHidden();
+  await details.click();
+  await expect(remove).toBeVisible();
+  await details.press('Enter');
+  await expect(remove).toBeHidden();
+  await expect(page.getByText(/^评论 /)).toBeHidden();
   await page.getByRole('button', { name: '管理文件' }).click();
   const intro = page.getByRole('checkbox', { name: /intro\.mp4$/ });
   const main = page.getByRole('checkbox', { name: /main\.mp4$/ });

@@ -6,6 +6,7 @@ import type { SiteFetchJob } from '../types';
 
 interface SiteFetchJobPollingOptions {
   jobs: Ref<SiteFetchJob[]>;
+  onSettled: (siteID: string, job?: SiteFetchJob) => void;
   onCompleted: (siteID: string) => Promise<void> | void;
   maxRecords?: number;
 }
@@ -56,12 +57,14 @@ export function useSiteFetchJobs(options: SiteFetchJobPollingOptions) {
         return;
       }
       clear(jobID);
+      options.onSettled(siteID, job);
       await options.onCompleted(siteID);
     } catch {
       const count = (failures.get(jobID) ?? 0) + 1;
       failures.set(jobID, count);
       if (count >= 5) {
         clear(jobID);
+        options.onSettled(siteID);
         return;
       }
       schedule(siteID, jobID, Math.min(2000 * 2 ** (count - 1), 30000));

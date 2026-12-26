@@ -1,6 +1,6 @@
 <!-- 媒体视图负责种子筛选、自适应卡片布局和 qB 状态展示。 -->
 <script setup lang="ts">
-import { ChevronDown, ListFilter, Play, RadioTower, RefreshCw, RotateCcw, Search } from '@lucide/vue';
+import { ChevronDown, ListFilter, Play, RotateCcw, Search } from '@lucide/vue';
 import { computed, onBeforeUnmount, ref, watch } from 'vue';
 import {
   NAlert,
@@ -25,6 +25,7 @@ import type { MediaFilterOptions, Site, Torrent, TorrentPageQuery } from '../typ
 import { formatByteSize, formatByteSpeed } from '../utils/format';
 import { siteCoverURL } from '../utils/cover';
 import MediaCover from './MediaCover.vue';
+import MediaDetails from './MediaDetails.vue';
 import MediaQuickSettings from './MediaQuickSettings.vue';
 import QBDeleteButton from './QBDeleteButton.vue';
 import QBFileManager from './QBFileManager.vue';
@@ -36,7 +37,6 @@ const props = defineProps<{
   torrents: Torrent[];
   total: number;
   loading: boolean;
-  qbSyncing: boolean;
   qbActioning: string;
   qbConnected: boolean | null;
   qbStatusReady: boolean;
@@ -44,7 +44,6 @@ const props = defineProps<{
 
 const emit = defineEmits<{
   download: [torrent: Torrent];
-  syncQb: [];
   controlQb: [torrent: Torrent, action: 'start' | 'stop'];
   queryChange: [query: Omit<TorrentPageQuery, 'sort_by' | 'sort_direction'>];
 }>();
@@ -104,9 +103,9 @@ const qbFilterLabel = computed(() => {
     case 'present':
       return '已添加';
     case 'complete':
-      return '已添加 / 已完成';
+      return '已完成';
     case 'incomplete':
-      return '已添加 / 未完成';
+      return '未完成';
     default:
       return '全部';
   }
@@ -540,201 +539,187 @@ async function deleteQBTask(deleteFiles: boolean) {
 
 <template>
   <section class="view-stack">
-    <NCard :bordered="false">
-      <div class="media-toolbar">
-        <div>
-          <h2>站点</h2>
-          <p class="muted">浏览站点种子并管理下载。已下载的视频可在“全部视频”中查看。</p>
-        </div>
-        <div class="media-toolbar-controls">
-          <NSpace class="media-filters">
-            <NSelect :value="activeSite" :options="siteOptions" class="site-filter" @update:value="updateActiveSite" />
-            <NPopover
-              v-model:show="mediaFilterOpen"
-              trigger="click"
-              placement="bottom-start"
-              :show-arrow="false"
-              content-class="media-filter-popover"
+    <div class="media-toolbar">
+      <div class="media-filters" role="search" aria-label="站点搜索与筛选">
+        <NInput class="media-search" v-model:value="query" clearable placeholder="搜索标题、分类或站点">
+          <template #prefix><NIcon :component="Search" /></template>
+        </NInput>
+        <NSelect :value="activeSite" :options="siteOptions" class="site-filter" @update:value="updateActiveSite" />
+        <NPopover
+          v-model:show="mediaFilterOpen"
+          trigger="click"
+          placement="bottom-start"
+          :show-arrow="false"
+          content-class="media-filter-popover"
+        >
+          <template #trigger>
+            <NButton
+              secondary
+              class="media-filter-trigger"
+              :disabled="mediaFilterDisabled"
+              :title="mediaFilterDisabled ? '请先选择单个站点' : '筛选当前站点的 checkbox 与促销状态'"
+              :aria-expanded="mediaFilterOpen"
+              aria-haspopup="menu"
             >
-              <template #trigger>
-                <NButton
-                  secondary
-                  class="media-filter-trigger"
-                  :disabled="mediaFilterDisabled"
-                  :title="mediaFilterDisabled ? '请先选择单个站点' : '筛选当前站点的 checkbox 与促销状态'"
-                  :aria-expanded="mediaFilterOpen"
-                  aria-haspopup="menu"
-                >
-                  <span class="media-filter-trigger-label">
-                    <NIcon :component="ListFilter" />
-                    <span>{{ mediaFilterLabel }}</span>
-                  </span>
-                  <NIcon :component="ChevronDown" class="media-filter-chevron" />
-                </NButton>
-              </template>
-              <div class="media-filter-panel" role="menu" aria-label="站点 checkbox 与促销筛选">
-                <div class="media-filter-heading">
-                  <div>
-                    <strong>{{ siteNameByID.get(activeSite) ?? activeSite }}</strong>
-                    <span>同组内匹配任一选项，不同分组同时生效</span>
-                  </div>
-                  <NButton
-                    text
-                    size="small"
-                    :disabled="mediaFilterCount === 0"
-                    class="media-filter-reset"
-                    @click="resetMediaFilters"
-                  >
-                    <template #icon><NIcon :component="RotateCcw" /></template>
-                    重置
-                  </NButton>
-                </div>
-                <NSpin v-if="mediaFilterLoading" class="media-filter-loading" size="small" />
-                <NAlert v-else-if="mediaFilterError" type="warning" :bordered="false">
-                  {{ mediaFilterError }}
-                </NAlert>
-                <template v-else>
-                  <section v-if="mediaFilterOptions.categories.length" class="media-filter-group">
-                    <div class="media-filter-group-title">
-                      <strong>{{ mediaFilterOptions.category_label }}</strong>
-                      <span>{{ categoryFilters.length }} / {{ mediaFilterOptions.categories.length }}</span>
-                    </div>
-                    <div class="media-filter-options">
-                      <NCheckbox
-                        v-for="option in mediaFilterOptions.categories"
-                        :key="option.value"
-                        :checked="categoryFilters.includes(option.value)"
-                        class="media-filter-option"
-                        @update:checked="toggleMediaFilter('category', option.value)"
-                      >
-                        {{ option.label }}
-                      </NCheckbox>
-                    </div>
-                  </section>
-                  <section v-for="group in mediaFilterOptions.checkboxes" :key="group.name" class="media-filter-group">
-                    <div class="media-filter-group-title">
-                      <strong>{{ group.label }}</strong>
-                      <span>{{ siteCheckboxFilters[group.name]?.length ?? 0 }} / {{ group.options.length }}</span>
-                    </div>
-                    <div class="media-filter-options">
-                      <NCheckbox
-                        v-for="option in group.options"
-                        :key="option.value"
-                        :checked="siteCheckboxFilters[group.name]?.includes(option.value) ?? false"
-                        class="media-filter-option"
-                        @update:checked="toggleSiteCheckboxFilter(group.name, option.value)"
-                      >
-                        {{ option.label }}
-                      </NCheckbox>
-                    </div>
-                  </section>
-                  <section v-if="mediaFilterOptions.promotions.length" class="media-filter-group">
-                    <div class="media-filter-group-title">
-                      <strong>{{ mediaFilterOptions.promotion_label }}</strong>
-                      <span>{{ promotionFilters.length }} / {{ mediaFilterOptions.promotions.length }}</span>
-                    </div>
-                    <div class="media-filter-options media-filter-options--promotion">
-                      <NCheckbox
-                        v-for="option in mediaFilterOptions.promotions"
-                        :key="option.value"
-                        :checked="promotionFilters.includes(option.value)"
-                        class="media-filter-option"
-                        @update:checked="toggleMediaFilter('promotion', option.value)"
-                      >
-                        {{ option.label }}
-                      </NCheckbox>
-                    </div>
-                  </section>
-                  <NEmpty
-                    v-if="
-                      !mediaFilterOptions.categories.length &&
-                      !mediaFilterOptions.checkboxes.length &&
-                      !mediaFilterOptions.promotions.length
-                    "
-                    size="small"
-                    description="该站点未定义可用的 checkbox 或促销筛选"
-                  />
-                </template>
-                <div class="media-filter-footer">
-                  <span>未选择时显示该站点全部种子</span>
-                  <strong>{{ mediaFilterCount ? `已选 ${mediaFilterCount} 项` : '未筛选' }}</strong>
-                </div>
-              </div>
-            </NPopover>
-            <NPopover
-              v-model:show="qbFilterOpen"
-              trigger="click"
-              placement="bottom-start"
-              :show-arrow="false"
-              content-class="qb-filter-popover"
-            >
-              <template #trigger>
-                <NButton secondary class="qb-filter-trigger" :aria-expanded="qbFilterOpen" aria-haspopup="menu">
-                  <span class="qb-filter-trigger-label">
-                    <span class="qb-filter-badge">qB</span>
-                    <span>{{ qbFilterLabel }}</span>
-                  </span>
-                  <NIcon :component="ChevronDown" class="qb-filter-chevron" />
-                </NButton>
-              </template>
-              <div class="qb-filter-menu" role="menu" aria-label="qB 状态筛选">
-                <NCheckbox :checked="qbAbsentChecked" class="qb-filter-check" @update:checked="toggleQBAbsent">
-                  未添加
-                </NCheckbox>
-                <NCheckbox
-                  :checked="qbPresentChecked"
-                  :indeterminate="qbPresentIndeterminate"
-                  class="qb-filter-check"
-                  @update:checked="toggleQBPresent"
-                >
-                  已添加
-                </NCheckbox>
-                <NCheckbox
-                  :checked="qbCompleteChecked"
-                  class="qb-filter-check qb-filter-check--grandchild"
-                  @update:checked="toggleQBProgress('complete')"
-                >
-                  已完成
-                </NCheckbox>
-                <NCheckbox
-                  :checked="qbIncompleteChecked"
-                  class="qb-filter-check qb-filter-check--grandchild"
-                  @update:checked="toggleQBProgress('incomplete')"
-                >
-                  未完成
-                </NCheckbox>
-                <div class="qb-filter-footer">
-                  <span>未选择时显示全部</span>
-                  <NButton
-                    text
-                    size="tiny"
-                    :disabled="qbFilterValue === 'all'"
-                    class="qb-filter-reset"
-                    @click="updateQBFilter('all')"
-                  >
-                    <template #icon><NIcon :component="RotateCcw" /></template>
-                    重置筛选
-                  </NButton>
-                </div>
-              </div>
-            </NPopover>
-            <NInput v-model:value="query" clearable placeholder="搜索标题、分类或站点">
-              <template #prefix><NIcon :component="Search" /></template>
-            </NInput>
-          </NSpace>
-          <NSpace align="center">
-            <span class="muted">置顶优先</span>
-            <NSwitch v-model:value="includePinned" aria-label="置顶优先" />
-          </NSpace>
-          <NSpace>
-            <NButton secondary :loading="qbSyncing" @click="emit('syncQb')">
-              <template #icon><NIcon :component="RefreshCw" /></template>
-              同步 qB
+              <span class="media-filter-trigger-label">
+                <NIcon :component="ListFilter" />
+                <span>{{ mediaFilterLabel }}</span>
+              </span>
+              <NIcon :component="ChevronDown" class="media-filter-chevron" />
             </NButton>
-          </NSpace>
+          </template>
+          <div class="media-filter-panel" role="menu" aria-label="站点 checkbox 与促销筛选">
+            <div class="media-filter-heading">
+              <div>
+                <strong>{{ siteNameByID.get(activeSite) ?? activeSite }}</strong>
+                <span>同组内匹配任一选项，不同分组同时生效</span>
+              </div>
+              <NButton
+                text
+                size="small"
+                :disabled="mediaFilterCount === 0"
+                class="media-filter-reset"
+                @click="resetMediaFilters"
+              >
+                <template #icon><NIcon :component="RotateCcw" /></template>
+                重置
+              </NButton>
+            </div>
+            <NSpin v-if="mediaFilterLoading" class="media-filter-loading" size="small" />
+            <NAlert v-else-if="mediaFilterError" type="warning" :bordered="false">
+              {{ mediaFilterError }}
+            </NAlert>
+            <template v-else>
+              <section v-if="mediaFilterOptions.categories.length" class="media-filter-group">
+                <div class="media-filter-group-title">
+                  <strong>{{ mediaFilterOptions.category_label }}</strong>
+                  <span>{{ categoryFilters.length }} / {{ mediaFilterOptions.categories.length }}</span>
+                </div>
+                <div class="media-filter-options">
+                  <NCheckbox
+                    v-for="option in mediaFilterOptions.categories"
+                    :key="option.value"
+                    :checked="categoryFilters.includes(option.value)"
+                    class="media-filter-option"
+                    @update:checked="toggleMediaFilter('category', option.value)"
+                  >
+                    {{ option.label }}
+                  </NCheckbox>
+                </div>
+              </section>
+              <section v-for="group in mediaFilterOptions.checkboxes" :key="group.name" class="media-filter-group">
+                <div class="media-filter-group-title">
+                  <strong>{{ group.label }}</strong>
+                  <span>{{ siteCheckboxFilters[group.name]?.length ?? 0 }} / {{ group.options.length }}</span>
+                </div>
+                <div class="media-filter-options">
+                  <NCheckbox
+                    v-for="option in group.options"
+                    :key="option.value"
+                    :checked="siteCheckboxFilters[group.name]?.includes(option.value) ?? false"
+                    class="media-filter-option"
+                    @update:checked="toggleSiteCheckboxFilter(group.name, option.value)"
+                  >
+                    {{ option.label }}
+                  </NCheckbox>
+                </div>
+              </section>
+              <section v-if="mediaFilterOptions.promotions.length" class="media-filter-group">
+                <div class="media-filter-group-title">
+                  <strong>{{ mediaFilterOptions.promotion_label }}</strong>
+                  <span>{{ promotionFilters.length }} / {{ mediaFilterOptions.promotions.length }}</span>
+                </div>
+                <div class="media-filter-options media-filter-options--promotion">
+                  <NCheckbox
+                    v-for="option in mediaFilterOptions.promotions"
+                    :key="option.value"
+                    :checked="promotionFilters.includes(option.value)"
+                    class="media-filter-option"
+                    @update:checked="toggleMediaFilter('promotion', option.value)"
+                  >
+                    {{ option.label }}
+                  </NCheckbox>
+                </div>
+              </section>
+              <NEmpty
+                v-if="
+                  !mediaFilterOptions.categories.length &&
+                  !mediaFilterOptions.checkboxes.length &&
+                  !mediaFilterOptions.promotions.length
+                "
+                size="small"
+                description="该站点未定义可用的 checkbox 或促销筛选"
+              />
+            </template>
+            <div class="media-filter-footer">
+              <span>未选择时显示该站点全部种子</span>
+              <strong>{{ mediaFilterCount ? `已选 ${mediaFilterCount} 项` : '未筛选' }}</strong>
+            </div>
+          </div>
+        </NPopover>
+        <NPopover
+          v-model:show="qbFilterOpen"
+          trigger="click"
+          placement="bottom-start"
+          :show-arrow="false"
+          content-class="qb-filter-popover"
+        >
+          <template #trigger>
+            <NButton secondary class="qb-filter-trigger" :aria-expanded="qbFilterOpen" aria-haspopup="menu">
+              <span class="qb-filter-trigger-label">
+                <span class="qb-filter-badge">qB</span>
+                <span>{{ qbFilterLabel }}</span>
+              </span>
+              <NIcon :component="ChevronDown" class="qb-filter-chevron" />
+            </NButton>
+          </template>
+          <div class="qb-filter-menu" role="menu" aria-label="qB 状态筛选">
+            <NCheckbox :checked="qbAbsentChecked" class="qb-filter-check" @update:checked="toggleQBAbsent">
+              未添加
+            </NCheckbox>
+            <NCheckbox
+              :checked="qbPresentChecked"
+              :indeterminate="qbPresentIndeterminate"
+              class="qb-filter-check"
+              @update:checked="toggleQBPresent"
+            >
+              已添加
+            </NCheckbox>
+            <NCheckbox
+              :checked="qbCompleteChecked"
+              class="qb-filter-check qb-filter-check--grandchild"
+              @update:checked="toggleQBProgress('complete')"
+            >
+              已完成
+            </NCheckbox>
+            <NCheckbox
+              :checked="qbIncompleteChecked"
+              class="qb-filter-check qb-filter-check--grandchild"
+              @update:checked="toggleQBProgress('incomplete')"
+            >
+              未完成
+            </NCheckbox>
+            <div class="qb-filter-footer">
+              <span>未选择时显示全部</span>
+              <NButton
+                text
+                size="tiny"
+                :disabled="qbFilterValue === 'all'"
+                class="qb-filter-reset"
+                @click="updateQBFilter('all')"
+              >
+                <template #icon><NIcon :component="RotateCcw" /></template>
+                重置筛选
+              </NButton>
+            </div>
+          </div>
+        </NPopover>
+        <div class="media-pinned">
+          <span class="muted">置顶优先</span>
+          <NSwitch v-model:value="includePinned" size="small" aria-label="置顶优先" />
         </div>
       </div>
-    </NCard>
+    </div>
 
     <NAlert v-if="deleteNotice" type="success" closable :bordered="false" @close="deleteNotice = ''">
       {{ deleteNotice }}
@@ -788,7 +773,6 @@ async function deleteQBTask(deleteFiles: boolean) {
                 <h3 :class="`media-title-${displaySettings.titleMode}`">{{ torrent.title }}</h3>
               </button>
               <h3 v-else :class="`media-title-${displaySettings.titleMode}`">{{ torrent.title }}</h3>
-              <p class="muted">{{ torrent.published_text || formatDate(torrent.published_at) }}</p>
             </div>
             <TorrentStatusControl
               class="list-status-control"
@@ -799,59 +783,57 @@ async function deleteQBTask(deleteFiles: boolean) {
             />
           </div>
 
-          <NSpace class="media-tags">
+          <NSpace class="media-tags" size="small">
             <NTag v-if="torrent.sticky_level > 0" round size="small" type="warning"
               >置顶 {{ torrent.sticky_level }}</NTag
             >
             <NTag round size="small">{{ siteDisplayName(torrent.site_id) }}</NTag>
             <NTag v-if="torrent.category" round size="small" type="info">{{ torrent.category }}</NTag>
             <NTag v-if="torrent.promotion" round size="small" type="success">{{ torrent.promotion }}</NTag>
-            <NTag round size="small">{{ formatByteSize(torrent.size_bytes) }}</NTag>
           </NSpace>
 
-          <div v-if="torrent.qb_status?.added" class="qb-status-block">
-            <QBFileSummary
-              v-if="torrent.qb_status.hash"
-              :key="torrent.qb_status.hash"
-              :hash="torrent.qb_status.hash"
-              :complete="(torrent.qb_status.progress ?? 0) >= 1"
-              @summary="(hash, summary) => (summaries[hash] = summary)"
-              @open="managerHash = torrent.qb_status.hash!"
-            />
-            <div class="qb-status-header">
-              <NSpace align="center" size="small">
-                <span class="muted">最近同步</span>
-                <span v-if="torrent.qb_status.fetched_at" class="muted">{{
-                  formatDate(torrent.qb_status.fetched_at)
-                }}</span>
-              </NSpace>
+          <MediaDetails
+            :published="torrent.published_text || formatDate(torrent.published_at)"
+            :size="formatByteSize(torrent.size_bytes)"
+            :seeders="torrent.seeders"
+          >
+            <template #summary>
+              <QBFileSummary
+                v-if="torrent.qb_status?.added && torrent.qb_status.hash"
+                :key="torrent.qb_status.hash"
+                :hash="torrent.qb_status.hash"
+                :complete="(torrent.qb_status.progress ?? 0) >= 1"
+                @summary="(hash, summary) => (summaries[hash] = summary)"
+                @open="managerHash = torrent.qb_status.hash!"
+              />
+            </template>
+            <NSpace size="small">
+              <span>下载中 {{ torrent.leechers ?? '-' }}</span>
+              <span>完成 {{ torrent.snatches ?? '-' }}</span>
+              <span>评论 {{ torrent.comments ?? '-' }}</span>
+            </NSpace>
+            <template v-if="torrent.qb_status?.added">
+              <span
+                >↓ {{ formatByteSpeed(torrent.qb_status.download_speed) }} · ↑
+                {{ formatByteSpeed(torrent.qb_status.upload_speed) }}</span
+              >
+              <span v-if="torrent.qb_status.category || torrent.qb_status.tags">
+                {{ [torrent.qb_status.category, ...qbTags(torrent)].filter(Boolean).join(' · ') }}
+              </span>
+              <span v-if="torrent.qb_status.save_path">{{ torrent.qb_status.save_path }}</span>
+              <span v-if="torrent.qb_status.fetched_at" class="muted"
+                >最近同步 {{ formatDate(torrent.qb_status.fetched_at) }}</span
+              >
+            </template>
+            <template v-if="torrent.qb_status?.added" #actions>
               <QBDeleteButton
                 :file-count="summaries[torrent.qb_status.hash ?? '']?.count"
                 :loading="Boolean(deletingHash)"
                 :error="deleteTarget === torrent ? deleteError : undefined"
                 @confirm="(deleteFiles) => deleteTorrent(torrent, deleteFiles)"
               />
-            </div>
-            <NSpace v-if="torrent.qb_status?.added" size="small" class="qb-status-tags">
-              <NTag v-if="torrent.qb_status.category" size="small" type="info">{{ torrent.qb_status.category }}</NTag>
-              <NTag v-for="tag in qbTags(torrent)" :key="tag" size="small">{{ tag }}</NTag>
-            </NSpace>
-            <p v-if="torrent.qb_status?.added" class="muted qb-transfer">
-              ↓ {{ formatByteSpeed(torrent.qb_status.download_speed) }} · ↑
-              {{ formatByteSpeed(torrent.qb_status.upload_speed) }}
-            </p>
-            <p v-if="torrent.qb_status?.save_path" class="muted text-break">{{ torrent.qb_status.save_path }}</p>
-          </div>
-
-          <div class="media-metrics">
-            <span>
-              <NIcon :component="RadioTower" />
-              Seed {{ torrent.seeders ?? '-' }}
-            </span>
-            <span>Leech {{ torrent.leechers ?? '-' }}</span>
-            <span>Snatch {{ torrent.snatches ?? '-' }}</span>
-            <span>Comments {{ torrent.comments ?? '-' }}</span>
-          </div>
+            </template>
+          </MediaDetails>
         </div>
       </NCard>
     </div>
