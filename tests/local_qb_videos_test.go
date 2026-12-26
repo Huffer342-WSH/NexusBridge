@@ -42,10 +42,10 @@ func getCatalogCover(t *testing.T, h http.Handler, uri string) *httptest.Respons
 	return w
 }
 
-func catalogVideo(t *testing.T) []byte {
+func catalogVideo(t *testing.T, size string) []byte {
 	t.Helper()
 	path := filepath.Join(t.TempDir(), "clip.mp4")
-	cmd := exec.CommandContext(t.Context(), "ffmpeg", "-hide_banner", "-loglevel", "error", "-f", "lavfi", "-i", "color=c=teal:size=320x180:rate=12:duration=1", "-threads", "1", "-codec:v", "libx264", "-pix_fmt", "yuv420p", "-movflags", "+faststart", path)
+	cmd := exec.CommandContext(t.Context(), "ffmpeg", "-hide_banner", "-loglevel", "error", "-f", "lavfi", "-i", "testsrc2=size="+size+":rate=12:duration=1", "-threads", "1", "-codec:v", "libx264", "-pix_fmt", "yuv420p", "-movflags", "+faststart", path)
 	if out, err := cmd.CombinedOutput(); err != nil {
 		t.Fatalf("需要支持 libx264 的 FFmpeg 生成本机测试视频：%v %s", err, out)
 	}
@@ -55,9 +55,9 @@ func catalogVideo(t *testing.T) []byte {
 // TestLocalQBVideoCatalog 验证视频级去重、归属、排序、定向播放和图片优先的封面回退。
 func TestLocalQBVideoCatalog(t *testing.T) {
 	client := testInstance(t, "CLIENT")
-	video, poster := catalogVideo(t), catalogImage(t, 32)
+	video, poster := catalogVideo(t, "320x180"), catalogImage(t, 32)
 	linked := makeMediaPack(t, client, "Catalog linked", map[string][]byte{
-		"clip 2.mp4": video, "clip 10.mp4": video, "art/cover.png": poster,
+		"clip 2.mp4": catalogVideo(t, "1280x720"), "clip 10.mp4": catalogVideo(t, "720x1280"), "art/cover.png": poster,
 	})
 	only := makeMediaPack(t, client, "Catalog qB only", map[string][]byte{
 		"movie.mp4": video, "bad.jpg": []byte("invalid image"),
@@ -99,8 +99,16 @@ func TestLocalQBVideoCatalog(t *testing.T) {
 				t.Fatal("同任务图片应优先于视频截图")
 			}
 			frame := getCatalogCover(t, h, v.ThumbnailURL)
-			if _, err := jpeg.Decode(bytes.NewReader(frame.Body.Bytes())); err != nil || frame.Code != 200 {
-				t.Fatalf("多视频任务应另有可解码的文件截图：%s", v.ThumbnailURL)
+			want := image.Rect(0, 0, 960, 540)
+			if v.Name == "clip 10.mp4" {
+				want = image.Rect(0, 0, 540, 960)
+			}
+			img, err := jpeg.Decode(bytes.NewReader(frame.Body.Bytes()))
+			if err != nil || frame.Code != 200 {
+				t.Fatalf("多视频任务应另有可解码的文件截图：%s %v", v.ThumbnailURL, err)
+			}
+			if img.Bounds() != want {
+				t.Fatalf("%s 截图尺寸 %v，期望 %v", v.Name, img.Bounds(), want)
 			}
 		}
 	}
@@ -119,8 +127,10 @@ func TestLocalQBVideoCatalog(t *testing.T) {
 		t.Fatal("库外的 qB 视频未正确合并")
 	}
 	cover := getCatalogCover(t, h, qbOnly.CoverURL)
-	if _, err := jpeg.Decode(bytes.NewReader(cover.Body.Bytes())); err != nil || cover.Code != 200 || cover.Header().Get("Content-Type") != "image/jpeg" {
+	if img, err := jpeg.Decode(bytes.NewReader(cover.Body.Bytes())); err != nil || cover.Code != 200 || cover.Header().Get("Content-Type") != "image/jpeg" {
 		t.Fatalf("无可用图片时未回退到真实视频截图：%d %v", cover.Code, err)
+	} else if img.Bounds() != image.Rect(0, 0, 320, 180) {
+		t.Fatalf("低分辨率视频不应被放大：%v", img.Bounds())
 	}
 	file := page("source=local", 1).Items[0]
 	if file.QBHash != "" || !strings.HasPrefix(file.CoverURL, "/api/playback/file/thumbnail?") {

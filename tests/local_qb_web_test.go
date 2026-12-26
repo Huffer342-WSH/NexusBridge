@@ -24,7 +24,7 @@ func TestLocalQBWebUI(t *testing.T) {
 	t.Setenv("NEXUSBRIDGE_MIHOMO_CONFIG_DIR", proxyDir)
 	seed, client := testInstance(t, "SEED"), testInstance(t, "CLIENT")
 	pack := makePack(t, seed, "Local browser", map[string]int{"intro.mp4": 32768, "video/main.mp4": 65536, "video/caption.srt": 1024})
-	video := catalogVideo(t)
+	video := catalogVideo(t, "320x180")
 	independent := makeMediaPack(t, client, "Browser only", map[string][]byte{
 		"sample video.mp4": video, "cover.png": catalogImage(t, 40),
 	})

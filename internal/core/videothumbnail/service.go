@@ -19,7 +19,7 @@ import (
 )
 
 const (
-	generationVersion = "jpeg-320x180-v1"
+	generationVersion = "jpeg-960-lanczos-q2-v2"
 	generationTimeout = 30 * time.Second
 )
 
@@ -138,8 +138,9 @@ func (s *Service) render(ctx context.Context, sourcePath string, still bool) (Re
 	args = append(args,
 		"-i", resolved,
 		"-map", "0:v:0", "-frames:v", "1",
-		"-vf", "scale=320:180:force_original_aspect_ratio=decrease",
-		"-q:v", "4", "-f", "image2", "-y", temporaryPath,
+		// 横竖屏都按长边限幅，避免竖屏截图被压缩到横屏预览框的短边。
+		"-vf", "scale='min(iw,960)':'min(ih,960)':force_original_aspect_ratio=decrease:flags=lanczos",
+		"-q:v", "2", "-f", "image2", "-y", temporaryPath,
 	)
 	output, err := exec.CommandContext(runCtx, ffmpeg, args...).CombinedOutput()
 	if err != nil {

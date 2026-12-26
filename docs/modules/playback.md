@@ -40,7 +40,7 @@
 - **视频按需生成单张 JPEG**：清单接口仅返回 `thumbnail_url`（不运行 FFmpeg），浏览器真正请求 `/api/.../thumbnail` 时才执行生成并复用上述源文件边界校验。
 - **生成参数与缓存**：
   - 缓存位于主库同级 `thumbnails/<路径哈希前两位>/<路径哈希>/<内容指纹>.jpg`（指纹含规范路径、大小、修改时间与版本），不写 SQLite；源文件变化生成新版本后自动清理该路径旧 JPEG，不做全局 GC。
-  - FFprobe 探测时长后在 `10%` 处取帧（探测失败或缺失回退 `5s`），输出单帧最大 `320×180` 保持比例的 JPEG，总超时 `30s`，同目录临时文件原子重命名提交（提交前复查源文件未变）。
+  - FFprobe 探测时长后在 `10%` 处取帧（探测失败或缺失回退 `5s`），按原比例输出长边不超过 960 像素的 JPEG，小尺寸视频不放大。总超时 `30s`，同目录临时文件原子重命名提交（提交前复查源文件未变）。
   - 并发控制：同规范路径进程内互斥串行；全局最多 `2` 路并发 FFprobe/FFmpeg；失败不写负缓存，响应 `Cache-Control: no-store`，成功响应带 `ETag`、`private, no-cache`、`nosniff`。
   - FFmpeg 查找：`video_thumbnail.ffmpeg_path` 启动时读取，留空查 `PATH`；FFprobe 优先查 FFmpeg 同目录再回退 `PATH`。工具缺失不阻止应用启动。Docker 镜像使用 Alpine 动态链接包（当前仍仅调 CLI）。
 
