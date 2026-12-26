@@ -7,6 +7,7 @@ import modernWasmUrl from 'jassub/dist/wasm/jassub-worker-modern.wasm?url';
 import workerUrl from 'jassub/dist/wasm/jassub-worker.js?url';
 import wasmUrl from 'jassub/dist/wasm/jassub-worker.wasm?url';
 import { nextTick, onBeforeUnmount, onMounted, ref } from 'vue';
+import { useRouter } from 'vue-router';
 import { subtitlePreference } from './subtitlePreference';
 import { attachCompatAudio } from './compatAudio';
 import type { PlaybackMedia, PlaybackSubtitle } from '../../types';
@@ -27,6 +28,7 @@ const emit = defineEmits<{
   autoplayBlocked: [];
 }>();
 
+const router = useRouter();
 const container = ref<HTMLDivElement | null>(null);
 let player: Artplayer | undefined;
 let jassub: JassubInstance | undefined;
@@ -100,6 +102,38 @@ function selectSubtitle(art: Artplayer, subtitle?: PlaybackSubtitle) {
     showNativeSubtitle(art, subtitle);
   }
   return escapeHTML(subtitle.label);
+}
+
+// 移动端两种全屏共享一个同地址历史项，返回时不重新加载视频。
+function bindFullscreenBack(art: Artplayer) {
+  const history = router.options.history;
+  let active = false;
+  function back() {
+    if (!active) return;
+    active = false;
+    if (art.fullscreenWeb) art.fullscreenWeb = false;
+    if (art.fullscreen) art.fullscreen = false;
+  }
+  function changed(open: boolean) {
+    if (open && !active) {
+      history.push(history.location, { playbackFullscreen: true });
+      active = true;
+    } else if (!open && active) {
+      // 原生全屏和网页全屏互切时等待另一种模式生效。
+      queueMicrotask(() => {
+        if (!active || art.fullscreen || art.fullscreenWeb) return;
+        active = false;
+        if (history.state.playbackFullscreen) router.back();
+      });
+    }
+  }
+  art.on('fullscreen', changed);
+  art.on('fullscreenWeb', changed);
+  window.addEventListener('popstate', back);
+  art.on('destroy', () => {
+    active = false;
+    window.removeEventListener('popstate', back);
+  });
 }
 
 // 控制栏隐藏时只预留底部间距，宽黑边仍优先贴近画面。
@@ -241,6 +275,7 @@ async function mountPlayer() {
   }
   player.on('video:error', () => emit('error', '浏览器无法加载或解码这个视频源文件'));
   const art = player;
+  if (Artplayer.utils.isMobile) bindFullscreenBack(art);
   if (props.subtitles.length) {
     if (!selectedSubtitle) art.subtitle.show = false;
     positionTextSubtitles(art);

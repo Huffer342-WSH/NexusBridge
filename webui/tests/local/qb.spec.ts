@@ -1,5 +1,5 @@
 /** 在工程内临时实例上操作真实 qB 文件选择，不拦截任何 API 响应。 */
-import { test, expect } from '@playwright/test';
+import { test, expect, devices } from '@playwright/test';
 
 test.beforeEach(async ({ request }) => {
   const fixture = await request.get('/_fixture');
@@ -351,6 +351,49 @@ test('MKV 兼容音频实际输出，暂停和跨片段定位时字幕跟随视�
   await expect(details).not.toContainText('MKV 内嵌');
   await details.getByRole('button', { name: '移除关联' }).click();
   await expect(details).toContainText('未指定外挂字幕');
+});
+
+test('手机原生及网页全屏返回时保留播放页', async ({ browser, baseURL }) => {
+  const page = await browser.newPage({ ...devices['Pixel 5'], baseURL });
+  try {
+    await page.goto('/play/file?path=' + encodeURIComponent(process.env.NB_TEST_MKV!));
+    const player = page.locator('.art-video-player');
+    const toggle = player.locator('.art-control-fullscreenWeb');
+    await expect(toggle).toBeVisible();
+    const native = player.locator('.art-control-fullscreen');
+    await expect(native).toBeVisible();
+    const url = page.url();
+    for (const size of [
+      { width: 390, height: 844 },
+      { width: 844, height: 390 },
+    ]) {
+      await page.setViewportSize(size);
+      await toggle.tap();
+      await expect(player).toHaveClass(/art-fullscreen-web/);
+      await expect
+        .poll(() =>
+          player.evaluate((el) => {
+            const box = el.getBoundingClientRect();
+            return (
+              !document.fullscreenElement &&
+              Math.abs(box.width - innerWidth) < 2 &&
+              Math.abs(box.height - innerHeight) < 2
+            );
+          }),
+        )
+        .toBe(true);
+      await page.goBack();
+      await expect(player).not.toHaveClass(/art-fullscreen-web/);
+      await expect(page).toHaveURL(url);
+      await native.tap();
+      await expect(player).toHaveClass(/art-fullscreen\b/);
+      await page.goBack();
+      await expect.poll(() => page.evaluate(() => !!document.fullscreenElement)).toBe(false);
+      await expect(page).toHaveURL(url);
+    }
+  } finally {
+    await page.close();
+  }
 });
 
 test('MKV 首次按浏览器语言选轨，手选和关闭在重载后保留且不同浏览器隔离', async ({ browser, baseURL }) => {
