@@ -1,0 +1,142 @@
+/** 在工程内临时实例上操作真实 qB 文件选择，不拦截任何 API 响应。 */
+import { test, expect } from '@playwright/test';
+
+test.beforeEach(async ({ request }) => {
+  const fixture = await request.get('/_fixture');
+  expect(fixture.ok()).toBeTruthy();
+  expect(await fixture.text()).toBe(process.env.NB_TEST_HASH);
+});
+
+test('预览和管理下载文件，返回媒体页时立即请求 qB 状态', async ({ page }) => {
+  await page.goto('/media');
+  await page.getByRole('button', { name: '下载 Local browser', exact: true }).click();
+  await expect(page.getByText('已选择下载 3 / 3', { exact: false })).toBeVisible();
+  await expect(page.locator('.download-modal strong').filter({ hasText: 'Local browser' })).toBeVisible();
+  await expect(page.locator('.download-modal textarea')).toHaveCount(0);
+  await page.getByRole('button', { name: '仅视频', exact: true }).click();
+  await page.getByRole('checkbox', { name: 'intro.mp4', exact: true }).click();
+  await expect(page.getByText('已选择下载 1 / 3', { exact: false })).toBeVisible();
+  await page.getByText('添加后保持暂停', { exact: true }).click();
+  await page.getByRole('button', { name: '发送到 qBittorrent' }).click();
+  await expect(page.getByRole('button', { name: '恢复 Local browser' })).toBeVisible({ timeout: 15000 });
+  await page.getByRole('button', { name: '管理文件' }).click();
+  const intro = page.getByRole('checkbox', { name: /intro\.mp4$/ });
+  const main = page.getByRole('checkbox', { name: /main\.mp4$/ });
+  await expect(main).toBeChecked();
+  await expect(intro).not.toBeChecked();
+  await page.getByText('删除本地文件', { exact: true }).click();
+  await expect(main).not.toBeChecked();
+  await expect(main).toBeDisabled();
+  await page.getByText('下载选择', { exact: true }).click();
+  await expect(main).toBeChecked();
+  await page.getByRole('checkbox', { name: /caption\.srt$/ }).click();
+  await page.getByRole('button', { name: /应用下载选择/ }).click();
+  await expect(page.getByText(/下载选择已保存/)).toBeVisible();
+  await page.getByRole('button', { name: '关闭', exact: true }).last().click();
+  await page.getByRole('navigation').getByRole('link', { name: '媒体库', exact: true }).click();
+  await expect(page).toHaveURL(/\/libraries$/);
+  const immediate = page.waitForResponse((response) => response.url().endsWith('/api/qb/poll?rid=0') && response.ok(), {
+    timeout: 5000,
+  });
+  await page.getByRole('link', { name: '站点', exact: true }).first().click();
+  const poll = await (await immediate).json();
+  expect(poll.connected).toBe(true);
+  expect(
+    poll.updates.some((u: { qb_status: { hash: string } }) => u.qb_status.hash === process.env.NB_TEST_HASH),
+  ).toBeTruthy();
+});
+
+test('媒体库按修改时间排序并在刷新后保留偏好', async ({ page }) => {
+  await page.goto('/libraries/' + process.env.NB_TEST_LIBRARY);
+  const names = page.locator('.library-entry-copy strong');
+  await expect(names).toHaveCount(2);
+  await page.getByText('默认顺序', { exact: true }).click();
+  await page.getByText('修改时间 · 最新优先', { exact: true }).click();
+  await expect(names).toHaveText(['part 2.mp4', 'part 10.mp4']);
+  await page.locator('.library-tools').getByText('修改时间 · 最新优先', { exact: true }).click();
+  await page.getByText('修改时间 · 最早优先', { exact: true }).click();
+  await expect(names).toHaveText(['part 10.mp4', 'part 2.mp4']);
+  await page.reload();
+  await expect(names).toHaveText(['part 10.mp4', 'part 2.mp4']);
+  await page.getByPlaceholder('搜索名称或相对路径').fill('part 2');
+  await expect(names).toHaveText(['part 2.mp4']);
+});
+
+test('从空目录导入定量代理订阅并重新读取本地配置', async ({ page }) => {
+  await page.goto('/settings/mihomo');
+  await expect(page.getByText(/目录中没有 config.yaml/)).toBeVisible();
+  await page.getByPlaceholder('订阅名称').fill('Demo');
+  const address = page.getByPlaceholder('https://example.com/subscription');
+  await address.fill('https://example.invalid/demo');
+  await page.getByText('定量', { exact: true }).click();
+  const submitted = page.waitForResponse((response) => response.url().endsWith('/api/settings/mihomo/providers'));
+  await page.getByRole('button', { name: '导入订阅' }).click();
+  const response = await submitted;
+  expect(response.status()).toBe(201);
+  expect(await response.text()).not.toContain('example.invalid');
+  await expect(address).toHaveValue('');
+  await expect(page.getByText('定量・Demo')).toBeVisible();
+  await page.reload();
+  await expect(page.getByText('定量・Demo')).toBeVisible();
+  await expect(page.getByText('已配置 URL')).toBeVisible();
+});
+
+test('在实际后端保存手动代理后同一张封面立即恢复', async ({ page }) => {
+  const proxy = process.env.NB_TEST_PROXY!;
+  expect(proxy).toMatch(/^http:\/\/127\.0\.0\.1:\d+$/);
+  const coverPath = '/api/torrents/test-site/1/cover';
+  const failed = page.waitForResponse((response) => response.url().endsWith(coverPath));
+  await page.goto('/media');
+  expect((await failed).status()).toBe(404);
+  await expect(page.locator('.media-poster-placeholder').first()).toBeVisible();
+  await page.getByRole('link', { name: '网络代理', exact: true }).click();
+  await page.getByText('手动代理', { exact: true }).click();
+  await page.getByPlaceholder(/http:.*7890/).fill(proxy);
+  await page.getByRole('button', { name: '保存网络设置' }).click();
+  await expect(page.getByText('网络代理设置已保存')).toBeVisible();
+  const success = page.waitForResponse((response) => response.url().endsWith(coverPath));
+  await page.getByRole('link', { name: '站点', exact: true }).click();
+  expect((await success).status()).toBe(200);
+  const image = page.getByRole('img', { name: 'Local browser', exact: true });
+  await expect.poll(() => image.evaluate((node: HTMLImageElement) => node.naturalWidth)).toBe(8);
+});
+
+test('站点、全部视频和媒体库独立导航，库外 qB 视频可按文件播放', async ({ page, context }) => {
+  const requests: string[] = [];
+  page.on('request', (request) => {
+    if (request.url().includes('/api/torrents?')) requests.push(request.url());
+  });
+  await page.goto('/media');
+  await expect(page.getByRole('heading', { name: '站点', exact: true })).toBeVisible();
+  await expect(page.locator('.media-item')).toHaveCount(1);
+  await expect(page.getByText('Browser only')).toHaveCount(0);
+  expect(requests.length).toBeGreaterThan(0);
+  expect(requests.some((url) => new URL(url).searchParams.has('include_qb_videos'))).toBeFalsy();
+  await page.getByRole('link', { name: '全部视频', exact: true }).click();
+  await expect(page).toHaveURL(/\/videos$/);
+  await expect(page.locator('.video-card')).toHaveCount(3);
+  const qb = page.getByRole('link', { name: '播放 sample video.mp4', exact: true });
+  await expect(qb).toBeVisible();
+  const href = await qb.getAttribute('href');
+  expect(href).toContain('/play/qb/' + process.env.NB_TEST_VIDEO_HASH);
+  expect(new URL(href!, page.url()).searchParams.get('file')).toBe('Browser only/sample video.mp4');
+  await expect.poll(() => qb.locator('img').evaluate((img: HTMLImageElement) => img.naturalWidth)).toBe(40);
+  const newTab = context.waitForEvent('page');
+  await qb.click();
+  const player = await newTab;
+  await expect(player.getByRole('link', { name: '返回全部视频' })).toBeVisible();
+  await expect(player.locator('video').first()).toBeAttached();
+  await player.close();
+  await page.getByText('全部来源', { exact: true }).click();
+  await page.locator('.n-base-select-option').filter({ hasText: '无 qB 任务' }).click();
+  await expect(page.locator('.video-card')).toHaveCount(2);
+  await expect(page).toHaveURL(/source=local/);
+  await page.getByPlaceholder('搜索视频、种子或路径').fill('part 10');
+  await expect(page.locator('.video-card')).toHaveCount(1);
+  await page.reload();
+  await expect(page.getByRole('link', { name: '播放 part 10.mp4' })).toBeVisible();
+  await page.getByRole('navigation').getByRole('link', { name: '媒体库', exact: true }).click();
+  await expect(page).toHaveURL(/\/libraries$/);
+  await expect(page.locator('.video-grid')).toHaveCount(0);
+  await expect(page.getByText('Local browser library', { exact: true }).first()).toBeVisible();
+});

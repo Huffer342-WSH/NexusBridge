@@ -11,8 +11,7 @@
     "format": "prettier --write \"src/**/*.{ts,vue,css}\"",
     "format:check": "prettier --check \"src/**/*.{ts,vue,css}\"",
     "preview": "vite preview --host 127.0.0.1",
-    "test:e2e": "playwright test",
-    "test:e2e:ui": "playwright test --ui",
+    "test:e2e": "python ../scripts/test.py web",
     "test:e2e:install": "playwright install chromium"
   },
   "dependencies": {

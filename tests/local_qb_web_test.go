@@ -1,0 +1,146 @@
+//go:build localqb
+
+package tests
+
+import (
+	"net/http"
+	"net/http/httptest"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"strings"
+	"sync/atomic"
+	"testing"
+	"time"
+
+	"gopkg.in/yaml.v3"
+
+	"nexusbridge/internal/core"
+)
+
+// TestLocalQBWebUI 驱动实际 WebUI 和临时后端，独立核验 qB 文件选择和 Mihomo 配置。
+func TestLocalQBWebUI(t *testing.T) {
+	proxyDir := t.TempDir()
+	t.Setenv("NEXUSBRIDGE_MIHOMO_CONFIG_DIR", proxyDir)
+	seed, client := testInstance(t, "SEED"), testInstance(t, "CLIENT")
+	pack := makePack(t, seed, "Local browser", map[string]int{"intro.mp4": 32768, "video/main.mp4": 65536, "video/caption.srt": 1024})
+	video := catalogVideo(t)
+	independent := makeMediaPack(t, client, "Browser only", map[string][]byte{
+		"sample video.mp4": video, "cover.png": catalogImage(t, 40),
+	})
+	independent.startSeed(t, client)
+	// 首次加载经过不可用的系统代理。稍后由浏览器保存可返回合成图片的手动代理。
+	offline := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.WriteHeader(http.StatusBadGateway)
+	}))
+	defer offline.Close()
+	t.Setenv("HTTP_PROXY", offline.URL)
+	t.Setenv("HTTPS_PROXY", offline.URL)
+	t.Setenv("REQUEST_METHOD", "")
+	proxyURL, hits := localCoverProxy(t)
+	app, handler := localAppWithCover(t, client, pack, testCoverURL)
+	library := t.TempDir()
+	for i, name := range []string{"part 10.mp4", "part 2.mp4"} {
+		path := filepath.Join(library, name)
+		if err := os.WriteFile(path, video, 0600); err != nil {
+			t.Fatal(err)
+		}
+		when := time.Unix(1700000000+int64(i)*86400, 0)
+		if err := os.Chtimes(path, when, when); err != nil {
+			t.Fatal(err)
+		}
+	}
+	lib, err := app.SaveMediaLibrary(t.Context(), "", core.MediaLibrarySaveRequest{Name: "Local browser library", Kind: core.MediaLibraryCollection, Directories: []string{library}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := app.ScanMediaLibrary(t.Context(), lib.ID); err != nil {
+		t.Fatal(err)
+	}
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/_fixture" {
+			_, _ = w.Write([]byte(pack.hash))
+			return
+		}
+		handler.ServeHTTP(w, r)
+	}))
+	defer server.Close()
+	pack.track(t, client)
+	cmd := exec.CommandContext(t.Context(), "node", "node_modules/@playwright/test/cli.js", "test")
+	cmd.Dir = "../webui"
+	// 浏览器只需要访问 NexusBridge，不能继承两个 qB 的临时登录口令。
+	for _, item := range os.Environ() {
+		if !strings.HasPrefix(item, "NB_TEST_SEED_") && !strings.HasPrefix(item, "NB_TEST_CLIENT_") {
+			cmd.Env = append(cmd.Env, item)
+		}
+	}
+	cmd.Env = append(cmd.Env, "NB_TEST_PROXY="+proxyURL, "NB_TEST_APP="+server.URL, "NB_TEST_VIDEO_HASH="+independent.hash, "NB_TEST_HASH="+pack.hash, "NB_TEST_LIBRARY="+lib.ID)
+	output, err := cmd.CombinedOutput()
+	if err != nil {
+		t.Fatalf("Playwright: %v\n%s", err, output)
+	}
+	if len(output) == 0 {
+		t.Fatal("未运行浏览器用例")
+	}
+	t.Logf("浏览器结果：%s", output)
+	state, found, err := client.FindTorrentByHash(t.Context(), pack.hash)
+	if err != nil || !found || !strings.HasPrefix(state.State, "stopped") {
+		t.Fatalf("任务应保持暂停：%s %v", state.State, err)
+	}
+	files := pack.filesAt(t, client)
+	if len(files) != 3 || files["intro.mp4"].Priority != 0 || files["video/main.mp4"].Priority == 0 || files["video/caption.srt"].Priority == 0 {
+		t.Fatalf("界面保存的选择没有写入真实任务：%+v", files)
+	}
+	if hits.Load() != 1 || app.GetNetworkConfig(t.Context()).ProxyURL != proxyURL {
+		t.Fatalf("保存手动代理后应该成功取图一次，实际 %d 次", hits.Load())
+	}
+	var proxy struct {
+		Groups    []any `yaml:"proxy-groups"`
+		Providers map[string]struct {
+			URL      string `yaml:"url"`
+			Override struct {
+				Prefix  string `yaml:"additional-prefix"`
+				Renames []any  `yaml:"proxy-name"`
+			} `yaml:"override"`
+		} `yaml:"proxy-providers"`
+	}
+	if err := yaml.Unmarshal(readFixtureFile(t, filepath.Join(proxyDir, "config.yaml")), &proxy); err != nil {
+		t.Fatal(err)
+	}
+	provider := proxy.Providers["定量・Demo"]
+	if len(proxy.Providers) != 1 || provider.URL != "https://example.invalid/demo" ||
+		provider.Override.Prefix != "[定量・Demo] " || len(provider.Override.Renames) == 0 || len(proxy.Groups) == 0 {
+		t.Fatal("界面导入结果与工程内实际生成的配置不一致")
+	}
+
+	// 浏览器选好文件后只启动一次传输，验证实际字节和被排除的独立分片。
+	pack.startSeed(t, seed)
+	if _, err := app.ControlTorrentQB(t.Context(), "test-site", "1", "start"); err != nil {
+		t.Fatal(err)
+	}
+	pack.transfer(t, seed, client, "video/main.mp4")
+	waitLocal(t, "补选的字幕完成", func() bool { return pack.filesAt(t, client)["video/caption.srt"].Progress == 1 })
+	pack.checkDisk(t, client, "video/main.mp4", "video/caption.srt")
+	if pack.filesAt(t, client)["intro.mp4"].Progress != 0 {
+		t.Fatal("未选择的独立视频被下载")
+	}
+}
+
+const testCoverURL = "http://images.example.invalid/poster.png"
+
+// localCoverProxy 使用合成图片核对代理请求的目标和 Cookie 边界。
+func localCoverProxy(t *testing.T) (string, *atomic.Int32) {
+	t.Helper()
+	var successes atomic.Int32
+	picture := catalogImage(t, 8)
+	good := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		successes.Add(1)
+		if r.URL.String() != testCoverURL || r.Header.Get("Cookie") != "" {
+			t.Error("图片代理应收到原始目标且不携带跨站 Cookie")
+		}
+		w.Header().Set("Content-Type", "image/png")
+		_, _ = w.Write(picture)
+	}))
+	t.Cleanup(good.Close)
+	return good.URL, &successes
+}
