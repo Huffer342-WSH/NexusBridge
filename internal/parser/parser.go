@@ -48,6 +48,18 @@ func ParsePage(data []byte, opts SiteParseOptions) (ParsedPage, error) {
 		page.SearchConfig = parseSearchConfig(form, baseURL)
 	}
 	page.Torrents = parseTorrents(doc, opts.SiteID, baseURL, selectors, opts.TorrentFields)
+	if len(page.Torrents) == 0 && strings.EqualFold(opts.SiteID, "kamept") {
+		switch {
+		case doc.Find(`form input[type="password"], form[action*="takelogin.php"]`).Length() > 0:
+			return ParsedPage{}, fmt.Errorf("KamePT 返回登录页，请重新登录并更新站点 Cookie")
+		case doc.Find(`#challenge-form, #cf-challenge-running, script[src*="/cdn-cgi/challenge-platform/"]`).Length() > 0:
+			return ParsedPage{}, fmt.Errorf("KamePT 返回访问验证页，请在浏览器检查站点访问状态")
+		case doc.Find(`table.torrents a[href*="details.php"]`).Length() > 0:
+			return ParsedPage{}, fmt.Errorf("KamePT 列表包含详情链接但未解析出种子，请检查站点解析规则")
+		case form.Length() == 0 && doc.Find("table.torrents").Length() == 0 && doc.Find(selectors.TorrentRows).Length() == 0:
+			return ParsedPage{}, fmt.Errorf("KamePT 未返回可识别的种子列表（%d 字节），请检查登录状态、网络代理和站点页面结构", len(data))
+		}
+	}
 	page.Pagination = parsePagination(doc, pageURL, selectors)
 	return page, nil
 }
