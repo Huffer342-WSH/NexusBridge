@@ -20,7 +20,7 @@ import {
   NThing,
   NTimePicker,
 } from 'naive-ui';
-import type { FetchSettings, Site, SiteAttendance, SiteFetchJob, SiteFetchRequest } from '../types';
+import type { FetchSettings, Site, SiteAttendance, SiteFetchJob, SiteFetchRequest } from '../../types';
 
 type CredentialDraft = { user_agent: string; cookie: string };
 

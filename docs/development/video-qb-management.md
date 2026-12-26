@@ -34,7 +34,7 @@
 - [ ] 在真实环境核对单文件、合集、多任务关联以及操作后的刷新行为。
 - [ ] 用户确认第一阶段功能。
 
-当前实现位于 [FileManagerView.vue](../../webui/src/components/FileManagerView.vue)，复用现有删除 API。归属判断位于 [file_manager.go](../../internal/core/file_manager.go)，按 qB 文件清单解析已存在的本地文件路径；目录仅列出包含匹配文件的任务。文件清单读取失败时不发布部分结果，页面显示关联未知。当前仍要求 NexusBridge 能访问 qB 保存路径，跨设备路径映射不在本次实现范围内。
+当前实现位于 [FileManagerView.vue](../../webui/src/views/files/FileManagerView.vue)，复用现有删除 API。归属判断位于 [file_manager.go](../../internal/core/file_manager.go)，按 qB 文件清单解析已存在的本地文件路径；目录仅列出包含匹配文件的任务。文件清单读取失败时不发布部分结果，页面显示关联未知。当前仍要求 NexusBridge 能访问 qB 保存路径，跨设备路径映射不在本次实现范围内。
 
 ### 阶段二：分类与移动
 

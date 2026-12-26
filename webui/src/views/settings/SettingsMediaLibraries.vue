@@ -2,7 +2,7 @@
 import { Save } from '@lucide/vue';
 import { onMounted, ref } from 'vue';
 import { NAlert, NButton, NCard, NForm, NFormItem, NIcon, NInputNumber, NSpin } from 'naive-ui';
-import { api } from '../api';
+import { api } from '../../api';
 
 const intervalMinutes = ref<number | null>(360);
 const loading = ref(true);
@@ -60,7 +60,8 @@ onMounted(load);
             <NInputNumber v-model:value="intervalMinutes" :min="0" :max="1440" :precision="0" />
           </NFormItem>
           <p class="muted">
-            所有媒体库共用，默认 6 小时。0 表示关闭周期扫描；启动时扫描、人工重扫和播放时按需生成仍然保留。保存后立即生效，无需重启。
+            所有媒体库共用，默认 6 小时。0
+            表示关闭周期扫描；启动时扫描、人工重扫和播放时按需生成仍然保留。保存后立即生效，无需重启。
           </p>
           <NAlert v-if="error" type="error" :bordered="false">{{ error }}</NAlert>
           <NAlert v-else-if="saved" type="success" :bordered="false">设置已保存并立即生效。</NAlert>

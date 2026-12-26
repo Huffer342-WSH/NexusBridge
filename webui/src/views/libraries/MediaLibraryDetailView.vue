@@ -4,9 +4,9 @@ import { ChevronRight, Film, FolderOpen, Play, RefreshCw, Search } from '@lucide
 import { computed, ref, watch } from 'vue';
 import { NAlert, NButton, NCard, NEmpty, NIcon, NInput, NSelect, NSpin } from 'naive-ui';
 import { useRoute, useRouter } from 'vue-router';
-import { api } from '../api';
-import type { MediaLibraryDetail, MediaLibrarySummary, SeriesVideo } from '../types';
-import MediaThumbnail from './MediaThumbnail.vue';
+import { api } from '../../api';
+import type { MediaLibraryDetail, MediaLibrarySummary, SeriesVideo } from '../../types';
+import MediaThumbnail from '../../components/MediaThumbnail.vue';
 
 const route = useRoute();
 const router = useRouter();

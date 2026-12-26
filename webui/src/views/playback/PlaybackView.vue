@@ -4,7 +4,7 @@ import { ExternalLink, File, Film, Folder, Image, Music2, Paperclip, Play, Refre
 import { computed, nextTick, onMounted, onBeforeUnmount, ref, watch } from 'vue';
 import { NAlert, NButton, NCard, NEmpty, NIcon, NResult, NSpace, NSpin, NTabPane, NTabs, NTag } from 'naive-ui';
 import { useRoute, useRouter } from 'vue-router';
-import { api } from '../api';
+import { api } from '../../api';
 import type {
   QBFileAction,
   PlaybackContext,
@@ -14,15 +14,15 @@ import type {
   FileBrowseResult,
   FileEntry,
   SeriesVideo,
-} from '../types';
-import { siteCoverURL } from '../utils/cover';
-import { formatByteSize } from '../utils/format';
-import QBDeleteButton from './QBDeleteButton.vue';
-import QBFileManager from './QBFileManager.vue';
-import MediaThumbnail from './MediaThumbnail.vue';
-import MediaCover from './MediaCover.vue';
-import MediaCanvas from './player/MediaCanvas.vue';
-import FilePickerDialog from './FilePickerDialog.vue';
+} from '../../types';
+import { siteCoverURL } from '../../utils/cover';
+import { formatByteSize } from '../../utils/format';
+import QBDeleteButton from '../../components/QBDeleteButton.vue';
+import QBFileManager from '../../components/QBFileManager.vue';
+import MediaThumbnail from '../../components/MediaThumbnail.vue';
+import MediaCover from '../../components/MediaCover.vue';
+import MediaCanvas from '../../components/player/MediaCanvas.vue';
+import FilePickerDialog from '../../components/FilePickerDialog.vue';
 
 const route = useRoute();
 const router = useRouter();

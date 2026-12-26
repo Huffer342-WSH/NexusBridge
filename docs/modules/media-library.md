@@ -52,4 +52,4 @@
 | 媒体库字幕自动预热 | `internal/core/subtitle_automation.go` |
 | SQLite 兼容存储 | `internal/storage/media_libraries.go`、`internal/storage/series.go` |
 | HTTP API | `internal/server/handlers_media_libraries.go`、`internal/server/handlers_series.go` |
-| WebUI | `webui/src/components/MediaLibrariesView.vue`、`MediaLibraryDetailView.vue`、`SettingsMediaLibraries.vue` |
+| WebUI | `webui/src/views/libraries/MediaLibrariesView.vue`、`MediaLibraryDetailView.vue`、`SettingsMediaLibraries.vue` |

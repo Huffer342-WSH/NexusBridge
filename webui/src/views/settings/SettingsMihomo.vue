@@ -18,8 +18,8 @@ import {
   NSpace,
   NTag,
 } from 'naive-ui';
-import { api } from '../api';
-import type { MihomoProviderCreateRequest, MihomoSettings } from '../types';
+import { api } from '../../api';
+import type { MihomoProviderCreateRequest, MihomoSettings } from '../../types';
 
 const emit = defineEmits<{
   message: [value: string];

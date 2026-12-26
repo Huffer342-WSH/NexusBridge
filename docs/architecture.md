@@ -248,7 +248,7 @@ flowchart LR
 | 区域 | 主要路径 |
 | --- | --- |
 | WebUI 入口 | `webui/src/main.ts`、`router.ts`、`App.vue`、`api.ts`、`types.ts` |
-| 业务界面 | `webui/src/components/MediaView.vue`、`VideosView.vue`、`MediaCover.vue`、`MediaLibrariesView.vue`、`MediaLibraryDetailView.vue`、`FilePickerDialog.vue`、`ResizableModal.vue`、`PlaybackView.vue`、`components/player/`、`FileManagerView.vue`、`QBFileManager.vue`、`QBFilePicker.vue`、`SiteScanSchedule.vue`、`LogsView.vue`、`Settings*.vue` |
+| 业务界面 | `webui/src/views/` 下的路由页及专用组件、`webui/src/components/` 下的复用组件。详见 [WebUI 代码导航](frontend.md#代码导航)。 |
 | 前端状态与工具 | `webui/src/composables/`、`webui/src/utils/`、`webui/src/config/` |
 | 前端行为文档 | `docs/frontend.md`、`docs/modules/media-library.md`、`docs/modules/media-filtering.md`、`docs/modules/playback.md`、`docs/modules/subtitles.md` |
 | WebUI 构建 | `webui/package.json`、`vite.config.ts`、`pnpm-lock.yaml` |

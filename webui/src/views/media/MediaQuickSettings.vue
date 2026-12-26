@@ -2,8 +2,8 @@
 <script setup lang="ts">
 import { LayoutGrid, List, SlidersHorizontal } from '@lucide/vue';
 import { NButton, NButtonGroup, NIcon, NPopover, NSelect, NSlider } from 'naive-ui';
-import { MEDIA_DISPLAY_LIMITS } from '../composables/useMediaDisplaySettings';
-import type { MediaDisplaySettings, MediaLayout, MediaTitleMode } from '../composables/useMediaDisplaySettings';
+import { MEDIA_DISPLAY_LIMITS } from '../../composables/useMediaDisplaySettings';
+import type { MediaDisplaySettings, MediaLayout, MediaTitleMode } from '../../composables/useMediaDisplaySettings';
 
 const props = defineProps<{ modelValue: MediaDisplaySettings; mobile: boolean }>();
 const emit = defineEmits<{ 'update:modelValue': [value: MediaDisplaySettings] }>();

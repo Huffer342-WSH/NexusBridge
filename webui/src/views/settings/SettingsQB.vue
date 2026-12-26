@@ -15,8 +15,8 @@ import {
   NSwitch,
   NTag,
 } from 'naive-ui';
-import { QB_POLLING_LIMITS } from '../config/qbittorrent';
-import type { QBittorrentConfig } from '../types';
+import { QB_POLLING_LIMITS } from '../../config/qbittorrent';
+import type { QBittorrentConfig } from '../../types';
 
 defineProps<{
   config: QBittorrentConfig;

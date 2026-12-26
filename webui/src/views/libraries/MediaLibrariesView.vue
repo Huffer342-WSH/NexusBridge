@@ -30,16 +30,16 @@ import {
   NSpin,
 } from 'naive-ui';
 import { useRouter } from 'vue-router';
-import { api } from '../api';
+import { api } from '../../api';
 import type {
   MediaLibraryDetail,
   MediaLibraryKind,
   MediaLibrarySaveRequest,
   MediaLibrarySettingsOverride,
   MediaLibrarySummary,
-} from '../types';
-import FilePickerDialog from './FilePickerDialog.vue';
-import ResizableModal from './ResizableModal.vue';
+} from '../../types';
+import FilePickerDialog from '../../components/FilePickerDialog.vue';
+import ResizableModal from '../../components/ResizableModal.vue';
 
 type SettingChoice = 'inherit' | 'enabled' | 'disabled';
 type LibraryRow = MediaLibrarySummary & { depth: number };

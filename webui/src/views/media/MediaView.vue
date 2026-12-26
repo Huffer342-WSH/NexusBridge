@@ -19,17 +19,17 @@ import {
   NTag,
 } from 'naive-ui';
 import { useRoute, useRouter, type LocationQueryRaw } from 'vue-router';
-import { api } from '../api';
-import { useMediaDisplaySettings } from '../composables/useMediaDisplaySettings';
-import type { MediaFilterOptions, Site, Torrent, TorrentPageQuery } from '../types';
-import { formatByteSize, formatByteSpeed } from '../utils/format';
-import { siteCoverURL } from '../utils/cover';
-import MediaCover from './MediaCover.vue';
+import { api } from '../../api';
+import { useMediaDisplaySettings } from '../../composables/useMediaDisplaySettings';
+import type { MediaFilterOptions, Site, Torrent, TorrentPageQuery } from '../../types';
+import { formatByteSize, formatByteSpeed } from '../../utils/format';
+import { siteCoverURL } from '../../utils/cover';
+import MediaCover from '../../components/MediaCover.vue';
 import MediaDetails from './MediaDetails.vue';
 import MediaQuickSettings from './MediaQuickSettings.vue';
-import QBDeleteButton from './QBDeleteButton.vue';
-import QBFileManager from './QBFileManager.vue';
-import QBFileSummary from './QBFileSummary.vue';
+import QBDeleteButton from '../../components/QBDeleteButton.vue';
+import QBFileManager from '../../components/QBFileManager.vue';
+import QBFileSummary from '../../components/QBFileSummary.vue';
 import TorrentStatusControl from './TorrentStatusControl.vue';
 
 const props = defineProps<{

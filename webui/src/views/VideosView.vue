@@ -7,8 +7,8 @@ import { useRoute, useRouter } from 'vue-router';
 import { api } from '../api';
 import type { VideoItem, VideoPage, VideoPageQuery, VideoSource } from '../types';
 import { formatByteSize } from '../utils/format';
-import MediaCover from './MediaCover.vue';
-import QBFileManager from './QBFileManager.vue';
+import MediaCover from '../components/MediaCover.vue';
+import QBFileManager from '../components/QBFileManager.vue';
 
 const props = defineProps<{ revision: number }>();
 const route = useRoute();

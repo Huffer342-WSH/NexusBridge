@@ -1,8 +1,8 @@
 <script setup lang="ts">
 import { onMounted, ref } from 'vue';
 import { NAlert, NButton, NForm, NFormItem, NInputNumber, NSpace, NSwitch } from 'naive-ui';
-import { api } from '../api';
-import type { SiteSchedule } from '../types';
+import { api } from '../../api';
+import type { SiteSchedule } from '../../types';
 
 const props = defineProps<{ siteId: string }>();
 const schedule = ref<SiteSchedule>();

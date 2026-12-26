@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { Network, RotateCcw } from '@lucide/vue';
 import { NButton, NCard, NForm, NFormItem, NIcon, NInput, NRadio, NRadioGroup } from 'naive-ui';
-import type { NetworkConfig } from '../types';
+import type { NetworkConfig } from '../../types';
 
 defineProps<{
   config: NetworkConfig;

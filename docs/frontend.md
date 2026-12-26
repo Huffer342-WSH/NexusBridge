@@ -29,7 +29,7 @@ WebUI 使用 Vue Router History 模式，浏览器版与 Wails 桌面版共享�
 | 存储位置 | 承载内容 | 约定 |
 | --- | --- | --- |
 | **URL 查询参数** | `/media` 的分页/站点/搜索/筛选条件、`/videos` 的来源/排序/搜索/分页、`/files` 的 `path`、`/play/*` 的 `file` 或 `path` | 默认值与无效组合自动规范化移除；筛选变化重置 `page=1`；`path` 可能暴露本机目录结构，勿公开分享 |
-| **浏览器 `localStorage`** | 媒体卡片布局、桌面最小宽度与移动端列数、日志视图模式、文件选择器上次目录、可调弹窗宽度、[MKV 每个视频的字幕选择](modules/subtitles.md) | 仅当前浏览器的纯界面偏好，不写入服务端数据库 |
+| **浏览器 `localStorage`** | 站点页卡片布局、桌面最小宽度与移动端列数、日志视图模式、文件选择器上次目录、可调弹窗宽度、[MKV 每个视频的字幕选择](modules/subtitles.md) | 仅当前浏览器的纯界面偏好，不写入服务端数据库 |
 | **组件内存状态** | 设置表单草稿、代理订阅输入、弹窗开关、`/files` 内部目录前进/后退栈 | 不进入 URL 或持久化存储 |
 | **服务端 SQLite** | 剧集最后选集、媒体库配置、站点与 qB 设置等跨客户端业务状态 | 通过 HTTP API 持久化 |
 
@@ -47,4 +47,14 @@ WebUI 使用 Vue Router History 模式，浏览器版与 Wails 桌面版共享�
 
 ## 代码导航
 
-核心入口：`webui/src/router.ts`、`webui/src/App.vue`、`webui/src/api.ts`、`webui/src/types.ts`、`webui/src/components/MediaView.vue`、`MediaLibrariesView.vue`、`MediaLibraryDetailView.vue`、`FilePickerDialog.vue`、`ResizableModal.vue`、`PlaybackView.vue`、`FileManagerView.vue`、`LogsView.vue`。
+`webui/src/router.ts` 将路由映射到 `webui/src/views/` 下的页面。页面专用弹窗和控件与入口放在同一目录，跨页面复用的组件放在 `webui/src/components/`。`webui/src/App.vue` 协调导航和共享状态，HTTP 客户端与类型见 `webui/src/api.ts`、`webui/src/types.ts`。
+
+| 功能 | 入口 |
+| --- | --- |
+| 站点与下载 | `webui/src/views/media/MediaView.vue`、`webui/src/views/media/MediaDetails.vue` |
+| 全部视频与共用封面 | `webui/src/views/VideosView.vue`、`webui/src/components/MediaCover.vue` |
+| 媒体库 | `webui/src/views/libraries/MediaLibrariesView.vue`、`webui/src/views/libraries/MediaLibraryDetailView.vue` |
+| 播放 | `webui/src/views/playback/PlaybackView.vue`、`webui/src/components/player/` |
+| 文件与恢复 | `webui/src/views/files/FileManagerView.vue` |
+| 设置与日志 | `webui/src/views/settings/`、`webui/src/views/LogsView.vue` |
+| 共用弹窗 | `webui/src/components/FilePickerDialog.vue`、`webui/src/components/ResizableModal.vue` |

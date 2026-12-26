@@ -35,7 +35,7 @@ import {
   NTag,
 } from 'naive-ui';
 import { useRoute, useRouter } from 'vue-router';
-import { api } from '../api';
+import { api } from '../../api';
 import type {
   FileBrowseResult,
   FileEntry,
@@ -51,11 +51,11 @@ import type {
   RecoverySearchMode,
   Site,
   TorrentSizeIndexStatus,
-} from '../types';
-import MediaThumbnail from './MediaThumbnail.vue';
-import QBDeleteButton from './QBDeleteButton.vue';
-import FilePickerDialog from './FilePickerDialog.vue';
-import HelpHint from './HelpHint.vue';
+} from '../../types';
+import MediaThumbnail from '../../components/MediaThumbnail.vue';
+import QBDeleteButton from '../../components/QBDeleteButton.vue';
+import FilePickerDialog from '../../components/FilePickerDialog.vue';
+import HelpHint from '../../components/HelpHint.vue';
 
 const props = defineProps<{ sites: Site[] }>();
 const emit = defineEmits<{ message: [value: string] }>();

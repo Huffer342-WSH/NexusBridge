@@ -3,8 +3,8 @@
 import { ArrowDown, ArrowUp, Check, LoaderCircle, Play, Square } from '@lucide/vue';
 import { computed } from 'vue';
 import { NIcon } from 'naive-ui';
-import type { Torrent } from '../types';
-import { formatByteSize } from '../utils/format';
+import type { Torrent } from '../../types';
+import { formatByteSize } from '../../utils/format';
 
 const props = defineProps<{
   torrent: Torrent;
