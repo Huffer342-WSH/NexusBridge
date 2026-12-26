@@ -1,0 +1,4 @@
+interface:
+  display_name: "NexusBridge Git 提交"
+  short_description: "约束 NexusBridge 的暂存审查与中文提交信息"
+  default_prompt: "Use $commit-nexusbridge-changes to prepare a safe NexusBridge commit with a Chinese commit message."

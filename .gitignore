@@ -8,6 +8,7 @@ fetch.sh
 cookie.json
 cookies.json
 /tests/TEST_ENV.md
+/docs/development/environment.local.md
 /docker/root/defaults/mihomo/config2.yaml
 
 # 应用运行数据
@@ -43,6 +44,12 @@ webui/dist/
 webui/playwright-report/
 webui/test-results/
 webui/bindings/
+
+# AI 跨会话任务状态（保留 README 与目录占位）
+/.agents/tasks/active/*
+!/.agents/tasks/active/.gitkeep
+/.agents/tasks/archive/*
+!/.agents/tasks/archive/.gitkeep
 
 # 编辑器与操作系统文件
 .idea/
