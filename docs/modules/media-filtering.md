@@ -168,7 +168,7 @@ qB 筛选按钮带固定 `qB` 标识和当前摘要。弹层使用树状复选�
 
 | 层 | 主要入口 |
 | --- | --- |
-| WebUI 查询与复选菜单 | `webui/src/views/media/MediaView.vue` |
+| 站点查询与 qB 筛选 | `webui/src/views/media/MediaView.vue`、`webui/src/views/media/QBStatusFilter.vue` |
 | 分页请求、分类快照与重载 | `webui/src/App.vue` |
 | qB 轮询生命周期 | `webui/src/composables/useQBStatusPolling.ts` |
 | 前端 API 与类型 | `webui/src/api.ts`、`webui/src/types.ts` |

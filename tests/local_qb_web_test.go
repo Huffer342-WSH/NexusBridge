@@ -100,7 +100,12 @@ func TestLocalQBWebUI(t *testing.T) {
 			cmd.Env = append(cmd.Env, item)
 		}
 	}
-	cmd.Env = append(cmd.Env, "NB_TEST_MKV="+mkv, "NB_TEST_OTHER_MKV="+otherMKV, "NB_TEST_SUBTITLE="+sub, "NB_TEST_PROXY="+proxyURL, "NB_TEST_APP="+server.URL, "NB_TEST_VIDEO_HASH="+independent.hash, "NB_TEST_HASH="+pack.hash, "NB_TEST_LIBRARY="+lib.ID)
+	cmd.Env = append(cmd.Env,
+		"NB_TEST_MKV="+mkv, "NB_TEST_OTHER_MKV="+otherMKV, "NB_TEST_SUBTITLE="+sub,
+		"NB_TEST_PROXY="+proxyURL, "NB_TEST_APP="+server.URL, "NB_TEST_LIBRARY="+lib.ID,
+		"NB_TEST_VIDEO_HASH="+independent.hash, "NB_TEST_HASH="+pack.hash,
+		"NB_TEST_RECOVERY_DIR="+seed.save, "NB_TEST_MANAGED_DIR="+client.save,
+	)
 	output, err := cmd.CombinedOutput()
 	if err != nil {
 		t.Fatalf("Playwright: %v\n%s", err, output)

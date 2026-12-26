@@ -51,10 +51,10 @@ WebUI 使用 Vue Router History 模式，浏览器版与 Wails 桌面版共享�
 
 | 功能 | 入口 |
 | --- | --- |
-| 站点与下载 | `webui/src/views/media/MediaView.vue`、`webui/src/views/media/MediaDetails.vue` |
+| 站点与下载 | `webui/src/views/media/MediaView.vue`、`webui/src/views/media/MediaDetails.vue`、`webui/src/views/media/QBStatusFilter.vue`、`webui/src/views/media/TorrentDownloadDialog.vue` |
 | 全部视频与共用封面 | `webui/src/views/VideosView.vue`、`webui/src/components/MediaCover.vue` |
 | 媒体库 | `webui/src/views/libraries/MediaLibrariesView.vue`、`webui/src/views/libraries/MediaLibraryDetailView.vue` |
 | 播放 | `webui/src/views/playback/PlaybackView.vue`、`webui/src/components/player/` |
-| 文件与恢复 | `webui/src/views/files/FileManagerView.vue` |
+| 文件与恢复 | `webui/src/views/files/FileManagerView.vue`、[恢复与扫描弹窗](modules/recovery.md) |
 | 设置与日志 | `webui/src/views/settings/`、`webui/src/views/LogsView.vue` |
 | 共用弹窗 | `webui/src/components/FilePickerDialog.vue`、`webui/src/components/ResizableModal.vue` |

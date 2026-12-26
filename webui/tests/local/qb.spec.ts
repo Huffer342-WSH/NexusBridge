@@ -28,6 +28,27 @@ test('站点工具栏在宽屏和窄屏均能完整显示，搜索可清空', as
   await expect(page.locator('.media-item')).toHaveCount(1);
 });
 
+test('站点页 qB 进度筛选在刷新后保留，切换或重置时清除旧条件', async ({ page }) => {
+  await page.goto('/media');
+  const menu = page.getByRole('menu', { name: 'qB 状态筛选' });
+  const trigger = page.getByRole('button', { name: /^qB\s*(全部|已完成|已添加|未添加)$/ });
+  await trigger.click();
+  await menu.getByText('已完成', { exact: true }).click();
+  await expect(page).toHaveURL(
+    ({ searchParams }) => searchParams.get('qb_task') === 'present' && searchParams.get('qb_progress') === 'complete',
+  );
+  await page.reload();
+  await expect(trigger).toContainText('已完成');
+  await trigger.click();
+  await menu.getByText('未完成', { exact: true }).click();
+  await expect(page).toHaveURL(/\/media\?qb_task=present$/);
+  await menu.getByText('未添加', { exact: true }).click();
+  await expect(page).toHaveURL(/\/media\?qb_task=absent$/);
+  await menu.getByRole('button', { name: '重置筛选' }).click();
+  await expect(page).toHaveURL(/\/media$/);
+  await expect(trigger).toContainText('全部');
+});
+
 test('手机站点页不横向溢出，双列选择在刷新和切换屏宽后保留', async ({ page }) => {
   await page.setViewportSize({ width: 320, height: 800 });
   await page.goto('/media');
@@ -67,7 +88,46 @@ test('同排卡片撑高时标题和标签仍紧跟封面', async ({ page }) => 
   expect(await positions()).toEqual(before);
 });
 
-test('预览和管理下载文件，返回媒体页时立即请求 qB 状态', async ({ page }) => {
+test('文件页从扫描进入单项恢复，取消后直接打开时清除旧候选', async ({ page }) => {
+  await page.goto('/files?path=' + encodeURIComponent(process.env.NB_TEST_RECOVERY_DIR!));
+  const entry = page.getByTestId('file-entry-Local browser');
+  await expect(entry.getByText('未关联')).toBeVisible();
+  await expect(page.getByText(/Torrent 大小索引 1\/1/)).toBeVisible();
+  await page.getByRole('button', { name: '扫描丢失任务' }).click();
+  await expect(page.getByTestId('recover-scan-batch')).toHaveText('自动恢复 1 项');
+  await page.getByRole('button', { name: /Local browser.*matched/ }).click();
+  const confirm = page.getByTestId('confirm-recovery');
+  await expect(confirm).toBeEnabled();
+  await expect(page.getByText(/test-site\/1 · 3 文件/)).toBeVisible();
+  await page.getByRole('button', { name: '取消' }).click();
+  await expect(confirm).toBeHidden();
+
+  await entry.getByRole('button', { name: '更多操作' }).click();
+  await page.getByText('尝试恢复 qB 任务', { exact: true }).click();
+  await expect(confirm).toBeDisabled();
+  await page.getByText('仅本地数据库', { exact: true }).click();
+  await page.getByTestId('preview-recovery').click();
+  await expect(confirm).toBeEnabled();
+  await page.getByRole('button', { name: '取消' }).click();
+  await expect(entry.getByText('未关联')).toBeVisible();
+});
+
+test('文件页可查看已关联任务并取消目录移动', async ({ page }) => {
+  await page.goto('/files?path=' + encodeURIComponent(process.env.NB_TEST_MANAGED_DIR!));
+  const entry = page.getByTestId('file-entry-Browser only');
+  await entry.getByRole('button', { name: '更多操作' }).click();
+  await page.getByText('管理 qB 任务', { exact: true }).click();
+  await expect(page.getByText('Hash：' + process.env.NB_TEST_VIDEO_HASH)).toBeVisible();
+  await page.getByRole('button', { name: '移动任务目录' }).click();
+  const path = page.getByPlaceholder('qB 保存目录的绝对路径');
+  await expect(path).toBeVisible();
+  await expect(path).not.toHaveValue('');
+  await page.getByRole('button', { name: '取消' }).click();
+  await expect(path).toBeHidden();
+  await expect(page.getByRole('button', { name: '设置分类并移动' })).toBeVisible();
+});
+
+test('预览和管理下载文件，返回站点页时立即请求 qB 状态', async ({ page }) => {
   await page.goto('/media');
   await page.getByRole('button', { name: '下载 Local browser', exact: true }).click();
   await expect(page.getByText('已选择下载 3 / 3', { exact: false })).toBeVisible();

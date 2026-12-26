@@ -143,6 +143,9 @@ E:/.NSFW/PT/ASMR
 
 | 模块 | 作用 |
 | --- | --- |
+| `webui/src/views/files/FileManagerView.vue` | 目录导航、大小索引状态与弹窗入口。 |
+| `webui/src/views/files/FileTaskDialog.vue` | 关联任务、目录移动和分类管理。 |
+| `webui/src/views/files/RecoveryDialog.vue`、`webui/src/views/files/RecoveryScanDialog.vue` | 单项恢复预览、目录扫描和批量恢复。 |
 | `internal/core/file_manager.go` | 浏览文件、标记现有 qB 归属并扫描候选。 |
 | `internal/core/torrent_size_index.go` | 查询和手动重建大小签名。 |
 | `internal/core/recovery.go` | 匹配 torrent、推断分类、添加任务、映射路径和校验。 |

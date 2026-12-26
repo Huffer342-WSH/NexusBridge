@@ -28,7 +28,7 @@ python scripts/test.py all
 | --- | --- |
 | `go` | 快速离线回归。用合成页面、回环 HTTP 和临时 SQLite 检查 KamePT 列表、置顶分页、Cookie 隔离和大批量 qB 关联 |
 | `build` | WebUI 类型检查、生产打包和带 `production` 标签的本机 Go 服务版编译，结束后清理临时程序 |
-| `web` | 先构建，再用 Playwright 连接真实 Go 后端和临时双 qB，验证文件选择与传输、页面间同步、媒体库排序、封面代理、Mihomo 导入和视频播放 |
+| `web` | 先构建，再用 Playwright 连接真实 Go 后端和临时双 qB，验证文件选择与传输、任务管理与恢复预览、页面间同步、媒体库排序、封面代理、Mihomo 导入和视频播放 |
 | `qb` | 包含 `web`，再覆盖物理删除与共享保护、保留文件后的本机恢复、按路径去重和封面回退 |
 | `all`（默认） | 运行 `go`、`build` 和 `qb`。构建、双 qB 与浏览器各启动一轮 |
 

@@ -40,7 +40,6 @@ import type {
   SiteCredential,
   SiteSchedule,
   SiteScheduleInput,
-  Torrent,
   PlaybackContext,
   TorrentPage,
   TorrentPageQuery,

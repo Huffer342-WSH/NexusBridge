@@ -1,4 +1,4 @@
-<!-- 媒体视图负责种子筛选、自适应卡片布局和 qB 状态展示。 -->
+<!-- 站点页负责种子筛选、自适应卡片布局和 qB 状态展示。 -->
 <script setup lang="ts">
 import { ChevronDown, ListFilter, Play, RotateCcw, Search } from '@lucide/vue';
 import { computed, onBeforeUnmount, ref, watch } from 'vue';
@@ -27,6 +27,7 @@ import { siteCoverURL } from '../../utils/cover';
 import MediaCover from '../../components/MediaCover.vue';
 import MediaDetails from './MediaDetails.vue';
 import MediaQuickSettings from './MediaQuickSettings.vue';
+import QBStatusFilter, { type QBFilterValue } from './QBStatusFilter.vue';
 import QBDeleteButton from '../../components/QBDeleteButton.vue';
 import QBFileManager from '../../components/QBFileManager.vue';
 import QBFileSummary from '../../components/QBFileSummary.vue';
@@ -57,7 +58,6 @@ const query = ref('');
 const includePinned = ref(true);
 const qbTask = ref<'all' | 'present' | 'absent'>('all');
 const qbProgress = ref<'all' | 'complete' | 'incomplete'>('all');
-const qbFilterOpen = ref(false);
 const categoryFilters = ref<string[]>([]);
 const siteCheckboxFilters = ref<Record<string, string[]>>({});
 const promotionFilters = ref<string[]>([]);
@@ -84,8 +84,6 @@ const pageSizes = new Set([20, 50, 100]);
 const pageSizeOptions = Array.from(pageSizes, (value) => ({ label: `${value} 条/页`, value }));
 let applyingRoute = false;
 let mediaFilterRequestVersion = 0;
-type QBFilterValue = 'all' | 'absent' | 'present' | 'incomplete' | 'complete';
-
 const siteOptions = computed(() => [
   { label: '全部站点', value: 'all' },
   ...props.sites.map((site) => ({
@@ -97,27 +95,6 @@ const qbFilterValue = computed<QBFilterValue>(() => {
   if (qbTask.value === 'all' || qbTask.value === 'absent') return qbTask.value;
   return qbProgress.value === 'all' ? 'present' : qbProgress.value;
 });
-const qbFilterLabel = computed(() => {
-  switch (qbFilterValue.value) {
-    case 'absent':
-      return '未添加';
-    case 'present':
-      return '已添加';
-    case 'complete':
-      return '已完成';
-    case 'incomplete':
-      return '未完成';
-    default:
-      return '全部';
-  }
-});
-const qbAbsentChecked = computed(() => qbFilterValue.value === 'absent');
-const qbPresentChecked = computed(() => qbFilterValue.value === 'present');
-const qbPresentIndeterminate = computed(
-  () => qbFilterValue.value === 'complete' || qbFilterValue.value === 'incomplete',
-);
-const qbCompleteChecked = computed(() => qbFilterValue.value === 'present' || qbFilterValue.value === 'complete');
-const qbIncompleteChecked = computed(() => qbFilterValue.value === 'present' || qbFilterValue.value === 'incomplete');
 const mediaFilterCount = computed(
   () =>
     categoryFilters.value.length +
@@ -424,31 +401,6 @@ function updateQBFilter(value: QBFilterValue) {
   resetPageAndSyncURL();
 }
 
-/** 切换未添加分类，并保持筛选结果可由后端准确分页。 */
-function toggleQBAbsent() {
-  updateQBFilter(qbFilterValue.value === 'absent' ? 'all' : 'absent');
-}
-
-/** 切换已添加分类；半选时补全两个进度子项。 */
-function toggleQBPresent() {
-  updateQBFilter(qbFilterValue.value === 'present' ? 'all' : 'present');
-}
-
-/** 切换一个进度叶节点。 */
-function toggleQBProgress(value: 'complete' | 'incomplete') {
-  const current = qbFilterValue.value;
-  const sibling = value === 'complete' ? 'incomplete' : 'complete';
-  if (current === 'present') {
-    updateQBFilter(sibling);
-    return;
-  }
-  if (current === value) {
-    updateQBFilter('all');
-    return;
-  }
-  updateQBFilter(current === sibling ? 'present' : value);
-}
-
 /** 格式化日期时间。 */
 function formatDate(value?: string) {
   if (!value) {
@@ -658,63 +610,7 @@ async function deleteQBTask(deleteFiles: boolean) {
             </div>
           </div>
         </NPopover>
-        <NPopover
-          v-model:show="qbFilterOpen"
-          trigger="click"
-          placement="bottom-start"
-          :show-arrow="false"
-          content-class="qb-filter-popover"
-        >
-          <template #trigger>
-            <NButton secondary class="qb-filter-trigger" :aria-expanded="qbFilterOpen" aria-haspopup="menu">
-              <span class="qb-filter-trigger-label">
-                <span class="qb-filter-badge">qB</span>
-                <span>{{ qbFilterLabel }}</span>
-              </span>
-              <NIcon :component="ChevronDown" class="qb-filter-chevron" />
-            </NButton>
-          </template>
-          <div class="qb-filter-menu" role="menu" aria-label="qB 状态筛选">
-            <NCheckbox :checked="qbAbsentChecked" class="qb-filter-check" @update:checked="toggleQBAbsent">
-              未添加
-            </NCheckbox>
-            <NCheckbox
-              :checked="qbPresentChecked"
-              :indeterminate="qbPresentIndeterminate"
-              class="qb-filter-check"
-              @update:checked="toggleQBPresent"
-            >
-              已添加
-            </NCheckbox>
-            <NCheckbox
-              :checked="qbCompleteChecked"
-              class="qb-filter-check qb-filter-check--grandchild"
-              @update:checked="toggleQBProgress('complete')"
-            >
-              已完成
-            </NCheckbox>
-            <NCheckbox
-              :checked="qbIncompleteChecked"
-              class="qb-filter-check qb-filter-check--grandchild"
-              @update:checked="toggleQBProgress('incomplete')"
-            >
-              未完成
-            </NCheckbox>
-            <div class="qb-filter-footer">
-              <span>未选择时显示全部</span>
-              <NButton
-                text
-                size="tiny"
-                :disabled="qbFilterValue === 'all'"
-                class="qb-filter-reset"
-                @click="updateQBFilter('all')"
-              >
-                <template #icon><NIcon :component="RotateCcw" /></template>
-                重置筛选
-              </NButton>
-            </div>
-          </div>
-        </NPopover>
+        <QBStatusFilter :model-value="qbFilterValue" @update:model-value="updateQBFilter" />
         <div class="media-pinned">
           <span class="muted">置顶优先</span>
           <NSwitch v-model:value="includePinned" size="small" aria-label="置顶优先" />

@@ -14,13 +14,11 @@ import {
   Settings,
   ShieldCheck,
 } from '@lucide/vue';
-import { computed, onMounted, ref, watch } from 'vue';
+import { computed, onMounted, ref, useTemplateRef, watch } from 'vue';
 import {
   createDiscreteApi,
-  NAlert,
   NButton,
   NCard,
-  NCheckbox,
   NConfigProvider,
   NForm,
   NFormItem,
@@ -31,19 +29,16 @@ import {
   NLayoutContent,
   NLayoutHeader,
   NLayoutSider,
-  NModal,
-  NSpace,
   type GlobalThemeOverrides,
 } from 'naive-ui';
 import { RouterLink, RouterView, useRoute } from 'vue-router';
 import { api } from './api';
-import QBFilePicker from './components/QBFilePicker.vue';
+import TorrentDownloadDialog from './views/media/TorrentDownloadDialog.vue';
 import { useQBStatusPolling } from './composables/useQBStatusPolling';
 import { useSiteFetchJobs } from './composables/useSiteFetchJobs';
 import { createDefaultQBittorrentConfig, resolveQBWebUIURL } from './config/qbittorrent';
 import { isWailsDesktop, openExternalURL } from './utils/runtime';
 import type {
-  DownloadPreview,
   Health,
   FetchSettings,
   NetworkConfig,
@@ -117,18 +112,7 @@ const fetchJobs = ref<SiteFetchJob[]>([]);
 const qbConfig = ref<QBittorrentConfig>(createDefaultQBittorrentConfig());
 const networkConfig = ref<NetworkConfig>({ mode: 'system', proxy_url: '', no_proxy: '' });
 const qbTagsText = ref('');
-const downloadPreview = ref<DownloadPreview | null>(null);
-const downloadFiles = ref<Record<number, number>>({});
-const downloadOptions = ref({ paused: false, category: '', save_path: '' });
-const selectedDownloadFiles = computed(() =>
-  (downloadPreview.value?.files ?? [])
-    .filter((f) => downloadFiles.value[f.index])
-    .map(({ index, name, size }) => ({ index, name, size })),
-);
-const downloadDialogOpen = ref(false);
-const downloadDialogLoading = ref(false);
-const downloadDialogSending = ref(false);
-const downloadDialogError = ref('');
+const downloadDialog = useTemplateRef('downloadDialog');
 const loading = ref(true);
 const qbSyncing = ref(false);
 const qbActioning = ref('');
@@ -206,7 +190,7 @@ const currentViewListeners = computed((): Record<string, CallableFunction> => {
   switch (route.name) {
     case 'media':
       return {
-        download: openDownloadDialog,
+        download: (torrent: Torrent) => downloadDialog.value?.open(torrent),
         controlQb: controlTorrentQB,
         queryChange: handleMediaQueryChange,
       };
@@ -645,59 +629,6 @@ async function saveNetwork() {
   }
 }
 
-/** 预览站点种子并确认下载文件。 */
-async function openDownloadDialog(torrent: Torrent) {
-  downloadFiles.value = {};
-  downloadOptions.value = { paused: false, category: qbConfig.value.category ?? '', save_path: '' };
-  downloadDialogOpen.value = true;
-  downloadDialogLoading.value = true;
-  downloadDialogSending.value = false;
-  downloadDialogError.value = '';
-  downloadPreview.value = null;
-  try {
-    downloadPreview.value = await api.previewTorrentDownload(torrent.site_id, torrent.id);
-    downloadFiles.value = Object.fromEntries(downloadPreview.value.files.map((f) => [f.index, 1]));
-  } catch (error) {
-    downloadDialogError.value = error instanceof Error ? error.message : 'Failed to preview download';
-    downloadPreview.value = null;
-  } finally {
-    downloadDialogLoading.value = false;
-  }
-}
-
-/** 在未发送时关闭下载确认弹窗。 */
-function closeDownloadDialog() {
-  if (downloadDialogSending.value) {
-    return;
-  }
-  downloadDialogOpen.value = false;
-  downloadPreview.value = null;
-  downloadDialogError.value = '';
-}
-
-/** 发送当前确认的 torrent 到 qB。 */
-async function sendDownload() {
-  if (!downloadPreview.value?.info_hash || !selectedDownloadFiles.value.length || downloadDialogSending.value) {
-    return;
-  }
-  downloadDialogSending.value = true;
-  downloadDialogError.value = '';
-  try {
-    const result = await api.sendTorrentDownload(downloadPreview.value.site_id, downloadPreview.value.torrent_id, {
-      ...downloadOptions.value,
-      info_hash: downloadPreview.value.info_hash,
-      files: selectedDownloadFiles.value,
-    });
-    message.value = result.status === 'exists' ? '任务已存在，未修改其文件选择。' : '已发送到 qBittorrent';
-    downloadDialogOpen.value = false;
-    await refresh(false);
-  } catch (error) {
-    downloadDialogError.value = error instanceof Error ? error.message : 'Failed to send download';
-  } finally {
-    downloadDialogSending.value = false;
-  }
-}
-
 /** 显式同步 qB 状态并刷新媒体卡片快照。 */
 async function syncQBittorrent() {
   message.value = '';
@@ -964,48 +895,12 @@ watch(isPlaybackLayout, (playbackLayout, previous) => {
       </RouterLink>
     </nav>
 
-    <NModal
-      v-if="!isPlaybackLayout"
-      v-model:show="downloadDialogOpen"
-      preset="card"
-      title="添加到 qBittorrent"
-      class="download-modal"
-      :mask-closable="!downloadDialogSending"
-      :closable="!downloadDialogSending"
-      @close="closeDownloadDialog"
-    >
-      <NAlert v-if="downloadDialogLoading" type="info" :bordered="false"> 正在读取标题和文件清单… </NAlert>
-      <NAlert v-if="downloadDialogError" type="warning" :bordered="false" class="dialog-alert">
-        {{ downloadDialogError }}
-      </NAlert>
-      <NForm v-if="downloadPreview" class="dialog-form">
-        <strong class="text-break">{{ downloadPreview.original_title }}</strong>
-        <NFormItem label="保存路径"
-          ><NInput v-model:value="downloadOptions.save_path" placeholder="使用 qB 默认路径"
-        /></NFormItem>
-        <NFormItem label="分类"><NInput v-model:value="downloadOptions.category" placeholder="默认分类" /></NFormItem>
-        <QBFilePicker
-          v-model="downloadFiles"
-          :files="downloadPreview.files"
-          preview
-          :disabled="downloadDialogSending"
-        />
-        <NCheckbox v-model:checked="downloadOptions.paused">添加后保持暂停</NCheckbox>
-      </NForm>
-
-      <template #footer>
-        <NSpace justify="end">
-          <NButton :disabled="downloadDialogSending" @click="closeDownloadDialog">取消</NButton>
-          <NButton
-            type="primary"
-            :loading="downloadDialogSending"
-            :disabled="downloadDialogLoading || !downloadPreview?.info_hash || !selectedDownloadFiles.length"
-            @click="sendDownload"
-          >
-            发送到 qBittorrent
-          </NButton>
-        </NSpace>
-      </template>
-    </NModal>
+    <TorrentDownloadDialog
+      ref="downloadDialog"
+      :active="!isPlaybackLayout"
+      :default-category="qbConfig.category"
+      :refresh="() => refresh(false)"
+      @message="setMessage"
+    />
   </NConfigProvider>
 </template>
