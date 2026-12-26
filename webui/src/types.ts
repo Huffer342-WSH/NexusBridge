@@ -152,6 +152,7 @@ export type QBTorrentUpdate = {
 };
 
 export type QBPollResult = {
+  video_revision?: number;
   rid: number;
   full_update: boolean;
   connected: boolean;
@@ -210,6 +211,41 @@ export type SiteFetchJob = {
   finished_at?: string;
   created_at: string;
   updated_at: string;
+};
+
+export type VideoSource = 'site' | 'qb_only' | 'local' | 'unknown';
+export type VideoItem = {
+  path: string;
+  name: string;
+  size: number;
+  modified_at: string;
+  source: VideoSource;
+  cover_url: string;
+  library_id?: string;
+  library_name?: string;
+  library_kind?: MediaLibraryKind;
+  site_id?: string;
+  torrent_id?: string;
+  torrent_title?: string;
+  qb_hash?: string;
+  qb_name?: string;
+  qb_file?: string;
+};
+
+export type VideoPage = {
+  items: VideoItem[];
+  total: number;
+  offset: number;
+  limit: number;
+  warning?: string;
+};
+
+export type VideoPageQuery = {
+  offset: number;
+  limit: number;
+  source: 'all' | 'qb' | Exclude<VideoSource, 'unknown'>;
+  sort: 'time-desc' | 'time-asc' | 'name-asc' | 'name-desc' | 'size-desc' | 'size-asc';
+  q: string;
 };
 
 export type TorrentPage = {

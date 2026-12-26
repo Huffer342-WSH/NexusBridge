@@ -37,9 +37,10 @@ func (a *App) PollQB(ctx context.Context, clientRevision int) (QBPollResult, err
 		}
 	}
 	result := QBPollResult{
-		RID:       a.qbPollRevision,
-		Connected: true,
-		Updates:   []QBTorrentUpdate{},
+		VideoRevision: a.qbVideoRevision,
+		RID:           a.qbPollRevision,
+		Connected:     true,
+		Updates:       []QBTorrentUpdate{},
 	}
 	if clientRevision == a.qbPollRevision && clientRevision != 0 {
 		return result, nil
@@ -97,9 +98,25 @@ func (a *App) refreshQBRuntime(ctx context.Context) error {
 		}
 	}
 	seen := make(map[storage.TorrentKey]struct{}, len(keys))
+	videoChanged := mainData.FullUpdate
 	persist := make([]storage.QBSnapshotRecord, 0, len(mainData.Torrents)+len(mainData.TorrentsRemoved))
 	for rawHash, patch := range mainData.Torrents {
 		hash := strings.ToLower(strings.TrimSpace(rawHash))
+		if !videoChanged {
+			var change struct {
+				Progress    *float64 `json:"progress"`
+				Completion  *int64   `json:"completion_on"`
+				SavePath    *string  `json:"save_path"`
+				ContentPath *string  `json:"content_path"`
+				Name        *string  `json:"name"`
+				Category    *string  `json:"category"`
+			}
+			if err := json.Unmarshal(patch, &change); err != nil {
+				return err
+			}
+			videoChanged = change.Completion != nil || change.SavePath != nil || change.ContentPath != nil || change.Name != nil ||
+				change.Category != nil || change.Progress != nil && *change.Progress >= 1
+		}
 		for _, key := range keysByHash[hash] {
 			record, ok := a.qbRuntime[key]
 			if !ok {
@@ -120,7 +137,9 @@ func (a *App) refreshQBRuntime(ctx context.Context) error {
 	}
 	removedHashes := make(map[string]struct{}, len(mainData.TorrentsRemoved))
 	for _, hash := range mainData.TorrentsRemoved {
-		removedHashes[strings.ToLower(strings.TrimSpace(hash))] = struct{}{}
+		hash = strings.ToLower(strings.TrimSpace(hash))
+		removedHashes[hash] = struct{}{}
+		videoChanged = true
 	}
 	if mainData.FullUpdate {
 		for hash, localKeys := range keysByHash {
@@ -155,6 +174,9 @@ func (a *App) refreshQBRuntime(ctx context.Context) error {
 		return err
 	}
 	a.qbRuntimeReady = true
+	if videoChanged {
+		a.qbVideoRevision++
+	}
 	a.qbPollRID = mainData.RID
 	a.qbPollLastAt = now
 	if a.qbPollRevision == 0 || len(mainData.Torrents) > 0 || len(mainData.TorrentsRemoved) > 0 || mainData.FullUpdate {

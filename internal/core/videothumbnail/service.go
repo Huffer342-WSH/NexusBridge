@@ -57,6 +57,15 @@ func New(root, ffmpegPath string) (*Service, error) {
 
 // Get 返回命中的缓存，或同步生成源视频当前版本的缩略图。
 func (s *Service) Get(ctx context.Context, sourcePath string) (Result, error) {
+	return s.render(ctx, sourcePath, false)
+}
+
+// GetStill 为 Go 无法直接解码的 AVIF 封面生成静态预览，复用取帧缓存和并发限制。
+func (s *Service) GetStill(ctx context.Context, sourcePath string) (Result, error) {
+	return s.render(ctx, sourcePath, true)
+}
+
+func (s *Service) render(ctx context.Context, sourcePath string, still bool) (Result, error) {
 	resolved, info, identity, err := inspectSource(sourcePath)
 	if err != nil {
 		return Result{}, err
@@ -72,11 +81,15 @@ func (s *Service) Get(ctx context.Context, sourcePath string) (Result, error) {
 		return Result{}, err
 	}
 	sourceKey = digest(identity)
+	version := generationVersion
+	if still {
+		version += "-still"
+	}
 	fingerprint := digest(strings.Join([]string{
 		identity,
 		strconv.FormatInt(info.Size(), 10),
 		strconv.FormatInt(info.ModTime().UnixNano(), 10),
-		generationVersion,
+		version,
 	}, "\x00"))
 	cacheDir := filepath.Join(s.root, sourceKey[:2], sourceKey)
 	cachePath := filepath.Join(cacheDir, fingerprint+".jpg")
@@ -98,7 +111,7 @@ func (s *Service) Get(ctx context.Context, sourcePath string) (Result, error) {
 		return Result{}, err
 	}
 	seek := 5.0
-	if ffprobe != "" {
+	if !still && ffprobe != "" {
 		if duration, probeErr := probeDuration(runCtx, ffprobe, resolved); probeErr == nil &&
 			duration > 0 && !math.IsNaN(duration) && !math.IsInf(duration, 0) {
 			seek = duration * 0.1
@@ -118,14 +131,16 @@ func (s *Service) Get(ctx context.Context, sourcePath string) (Result, error) {
 	}
 	defer os.Remove(temporaryPath)
 
-	args := []string{
-		"-hide_banner", "-loglevel", "error",
-		"-ss", strconv.FormatFloat(seek, 'f', 3, 64),
+	args := []string{"-hide_banner", "-loglevel", "error"}
+	if !still {
+		args = append(args, "-ss", strconv.FormatFloat(seek, 'f', 3, 64))
+	}
+	args = append(args,
 		"-i", resolved,
 		"-map", "0:v:0", "-frames:v", "1",
 		"-vf", "scale=320:180:force_original_aspect_ratio=decrease",
 		"-q:v", "4", "-f", "image2", "-y", temporaryPath,
-	}
+	)
 	output, err := exec.CommandContext(runCtx, ffmpeg, args...).CombinedOutput()
 	if err != nil {
 		if errors.Is(runCtx.Err(), context.DeadlineExceeded) {

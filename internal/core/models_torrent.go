@@ -4,6 +4,8 @@ import "time"
 
 // Torrent 表示一个站点种子的持久化媒体视图。
 type Torrent struct {
+	QBVideoFile       string           `json:"qb_video_file,omitempty"`
+	QBThumbnail       string           `json:"qb_thumbnail,omitempty"`
 	ID                string           `json:"id"`
 	SiteID            string           `json:"site_id"`
 	Category          string           `json:"category,omitempty"`
@@ -45,20 +47,21 @@ type Torrent struct {
 
 // TorrentQuery 描述本地种子列表的查询、排序和 qB 状态选项。
 type TorrentQuery struct {
-	SiteID         string
-	Search         string
-	SortBy         string
-	SortDirection  string
-	QBTask         string
-	QBProgress     string
-	Categories     []string
-	SiteCheckboxes []MediaCheckboxFilter
-	Promotions     []string
-	Limit          int
-	Offset         int
-	IncludeQB      bool
-	QBWeakMatch    bool
-	DisablePinning bool
+	IncludeQBVideos bool
+	SiteID          string
+	Search          string
+	SortBy          string
+	SortDirection   string
+	QBTask          string
+	QBProgress      string
+	Categories      []string
+	SiteCheckboxes  []MediaCheckboxFilter
+	Promotions      []string
+	Limit           int
+	Offset          int
+	IncludeQB       bool
+	QBWeakMatch     bool
+	DisablePinning  bool
 }
 
 // MediaCheckboxFilter 表示一个站点 checkbox 分组内按 OR 匹配的已选值。
@@ -69,10 +72,11 @@ type MediaCheckboxFilter struct {
 
 // TorrentPage 表示按范围查询的媒体种子页。
 type TorrentPage struct {
-	Items  []Torrent `json:"items"`
-	Offset int       `json:"offset"`
-	Limit  int       `json:"limit"`
-	Total  int       `json:"total"`
+	QBVideoWarning string    `json:"qb_video_warning,omitempty"`
+	Items          []Torrent `json:"items"`
+	Offset         int       `json:"offset"`
+	Limit          int       `json:"limit"`
+	Total          int       `json:"total"`
 }
 
 // QBTorrentStatus 表示种子关联的 qBittorrent 实时或快照状态。

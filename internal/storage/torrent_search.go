@@ -222,7 +222,7 @@ ORDER BY `+orderBy+` LIMIT ? OFFSET ?`, listArgs...)
 
 // listFilteredTorrentPage 在派生索引中先完成媒体条件筛选和范围计算，再按键读取主库记录。
 func (s *SQLiteStore) listFilteredTorrentPage(ctx context.Context, query TorrentListQuery) ([]TorrentRecord, int, error) {
-	keys, total, err := s.listFilteredTorrentKeys(ctx, query)
+	keys, total, err := s.ListMediaKeys(ctx, query, nil)
 	if err != nil || len(keys) == 0 {
 		return []TorrentRecord{}, total, err
 	}
@@ -230,7 +230,8 @@ func (s *SQLiteStore) listFilteredTorrentPage(ctx context.Context, query Torrent
 	return records, total, err
 }
 
-func (s *SQLiteStore) listFilteredTorrentKeys(ctx context.Context, query TorrentListQuery) ([]TorrentKey, int, error) {
+// ListMediaKeys 在分页前按时间合并临时视频与站点种子，空站点键代表 qB 视频。
+func (s *SQLiteStore) ListMediaKeys(ctx context.Context, query TorrentListQuery, videos map[string]string) ([]TorrentKey, int, error) {
 	prefix := ""
 	args := []any{}
 	joins := `
@@ -312,11 +313,17 @@ JOIN matched m ON m.site_id = p.site_id AND m.torrent_id = p.torrent_id`
 	default:
 		return nil, 0, fmt.Errorf("unsupported qB task filter %q", query.QBTask)
 	}
-	rows, err := s.indexDB.QueryContext(ctx, prefix+`
-SELECT p.site_id, p.torrent_id
-`+joins+`
-WHERE `+strings.Join(where, " AND ")+`
-ORDER BY `+torrentSearchOrder(query), args...)
+	source := joins + " WHERE " + strings.Join(where, " AND ")
+	if len(videos) > 0 {
+		data, err := json.Marshal(videos)
+		if err != nil {
+			return nil, 0, err
+		}
+		source = " FROM (SELECT p.site_id, p.torrent_id, p.published_at " + source +
+			" UNION ALL SELECT '', key, value FROM json_each(?)) p"
+		args = append(args, string(data))
+	}
+	rows, err := s.indexDB.QueryContext(ctx, prefix+"SELECT p.site_id, p.torrent_id "+source+" ORDER BY "+torrentSearchOrder(query), args...)
 	if err != nil {
 		return nil, 0, err
 	}
@@ -336,7 +343,7 @@ ORDER BY `+torrentSearchOrder(query), args...)
 		if _, skip := excluded[key]; skip {
 			continue
 		}
-		if query.QBProgressKeys != nil {
+		if key.SiteID != "" && query.QBProgressKeys != nil {
 			if _, matches := query.QBProgressKeys[key]; !matches {
 				continue
 			}

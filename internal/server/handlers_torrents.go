@@ -1,6 +1,7 @@
 package server
 
 import (
+	"bytes"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -105,20 +106,21 @@ func (s *Server) handleTorrents(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	page, err := s.torrents.ListTorrentPage(r.Context(), core.TorrentQuery{
-		SiteID:         siteID,
-		Search:         r.URL.Query().Get("q"),
-		SortBy:         r.URL.Query().Get("sort_by"),
-		SortDirection:  r.URL.Query().Get("sort_direction"),
-		QBTask:         qbTask,
-		QBProgress:     qbProgress,
-		Categories:     categories,
-		SiteCheckboxes: siteCheckboxes,
-		Promotions:     promotions,
-		Limit:          limit,
-		Offset:         offset,
-		IncludeQB:      queryBool(r, "include_qb"),
-		QBWeakMatch:    queryBool(r, "qb_weak_match"),
-		DisablePinning: !includePinned,
+		IncludeQBVideos: queryBool(r, "include_qb_videos"),
+		SiteID:          siteID,
+		Search:          r.URL.Query().Get("q"),
+		SortBy:          r.URL.Query().Get("sort_by"),
+		SortDirection:   r.URL.Query().Get("sort_direction"),
+		QBTask:          qbTask,
+		QBProgress:      qbProgress,
+		Categories:      categories,
+		SiteCheckboxes:  siteCheckboxes,
+		Promotions:      promotions,
+		Limit:           limit,
+		Offset:          offset,
+		IncludeQB:       queryBool(r, "include_qb"),
+		QBWeakMatch:     queryBool(r, "qb_weak_match"),
+		DisablePinning:  !includePinned,
 	})
 	if err != nil {
 		if errors.Is(err, core.ErrInvalidMediaFilter) {
@@ -185,24 +187,59 @@ func mediaFilterQueryValues(r *http.Request, name string) ([]string, error) {
 	return result, nil
 }
 
-// handleTorrentCover 返回持久缓存中的封面图片并支持浏览器条件请求。
+// handleTorrentCover 获取站点封面，站点资源不可用时回退到已下载内容。
 func (s *Server) handleTorrentCover(w http.ResponseWriter, r *http.Request) {
 	cover, err := s.torrents.FetchTorrentCover(r.Context(), chi.URLParam(r, "site_id"), chi.URLParam(r, "torrent_id"))
+	serveCover(w, r, cover, err)
+}
+
+// handleQBCover 按任务哈希和可选的视频索引生成封面。
+func (s *Server) handleQBCover(w http.ResponseWriter, r *http.Request) {
+	w.Header().Set("Cache-Control", "no-store")
+	var index *int
+	if r.URL.Query().Has("file_index") {
+		value, err := strconv.Atoi(r.URL.Query().Get("file_index"))
+		if err != nil || value < 0 {
+			writeError(w, http.StatusBadRequest, fmt.Errorf("invalid file_index"))
+			return
+		}
+		index = &value
+	}
+	cover, err := s.torrents.FetchQBCover(r.Context(), chi.URLParam(r, "hash"), index)
+	if errors.Is(err, core.ErrInvalidQBTorrentHash) {
+		writeError(w, http.StatusBadRequest, err)
+		return
+	}
+	serveCover(w, r, cover, err)
+}
+
+func serveCover(w http.ResponseWriter, r *http.Request, cover core.CoverImage, err error) {
+	w.Header().Set("Cache-Control", "no-store")
 	if err != nil {
 		writeError(w, http.StatusNotFound, err)
 		return
 	}
-	file, err := os.Open(cover.Path)
-	if err != nil {
-		writeError(w, http.StatusNotFound, err)
-		return
+	var reader io.ReadSeeker
+	if len(cover.Data) > 0 {
+		reader = bytes.NewReader(cover.Data)
+	} else {
+		file, err := os.Open(cover.Path)
+		if err != nil {
+			writeError(w, http.StatusNotFound, err)
+			return
+		}
+		defer file.Close()
+		reader = file
 	}
-	defer file.Close()
 	w.Header().Set("Content-Type", cover.ContentType)
-	w.Header().Set("Cache-Control", "public, max-age=86400")
+	if cover.Local {
+		w.Header().Set("Cache-Control", "private, no-cache")
+	} else {
+		w.Header().Set("Cache-Control", "public, max-age=86400")
+	}
 	w.Header().Set("ETag", `"`+cover.SHA256+`"`)
 	w.Header().Set("X-Content-Type-Options", "nosniff")
-	http.ServeContent(w, r, filepath.Base(cover.Path), cover.ModTime, file)
+	http.ServeContent(w, r, "cover", cover.ModTime, reader)
 }
 
 // handleTorrentPlayback 返回当前种子的实时媒体清单。

@@ -12,6 +12,7 @@ type SiteService interface {
 }
 
 type TorrentService interface {
+	ListVideos(ctx context.Context, query VideoQuery) (VideoPage, error)
 	QBFiles(ctx context.Context, hash string) (QBFileList, error)
 	UpdateQBFiles(ctx context.Context, hash string, request QBFileRequest) (QBFileList, error)
 	ListTorrents(ctx context.Context, query TorrentQuery) ([]Torrent, error)
@@ -21,6 +22,7 @@ type TorrentService interface {
 	DeleteQBTorrent(ctx context.Context, hash string, deleteFiles bool) error
 	ManageQBTorrent(ctx context.Context, hash string, request QBManagementRequest) error
 	FetchTorrentCover(ctx context.Context, siteID, torrentID string) (CoverImage, error)
+	FetchQBCover(ctx context.Context, hash string, fileIndex *int) (CoverImage, error)
 }
 
 // PlaybackService 提供同机 qB 下载文件的媒体清单和只读源文件访问。

@@ -26,8 +26,10 @@ type App struct {
 	qbMu                 sync.Mutex
 	qbConfigMu           sync.RWMutex
 	qbPollMu             sync.Mutex
+	qbVideos             qbVideoCache
 	qbPollRID            int
 	qbPollRevision       int
+	qbVideoRevision      int
 	qbPollLastAt         time.Time
 	qbRuntimeMu          sync.RWMutex
 	qbRuntime            map[storage.TorrentKey]storage.QBSnapshotRecord
@@ -40,6 +42,7 @@ type App struct {
 	qbCached             *qbittorrent.Client
 	qbCacheKey           string
 	coverCache           *covercache.Service
+	coverDecodeSlots     chan struct{}
 	videoThumbnail       *videothumbnail.Service
 	subtitleArtifact     *subtitleartifact.Service
 	subtitlePrewarm      chan struct{}
@@ -99,6 +102,7 @@ func NewApp(ctx context.Context, cfg config.Config) (*App, error) {
 		pinnedBySite:   map[string]map[storage.TorrentKey]int{},
 		automationWake: make(chan struct{}, 1), siteLocks: map[string]*contextMutex{},
 		hashLocks: map[string]*contextMutex{}, seriesLocks: map[string]*contextMutex{},
+		coverDecodeSlots:     make(chan struct{}, 2),
 		subtitlePrewarm:      make(chan struct{}, 2),
 		subtitleQueued:       map[string]struct{}{},
 		subtitleSettingsWake: make(chan struct{}, 1),

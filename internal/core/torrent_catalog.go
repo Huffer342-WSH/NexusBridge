@@ -118,12 +118,14 @@ func (a *App) ListTorrentPage(ctx context.Context, query TorrentQuery) (TorrentP
 		SiteCheckboxes: storageCheckboxFilters(query.SiteCheckboxes), Promotions: query.Promotions,
 		Limit: max(1, normalLimit), Offset: normalOffset, SearchSiteIDs: searchSiteIDs, ExcludeKeys: pinnedKeys(pinned),
 	}
-	normalRecords, normalTotal, err := a.store.ListTorrentPage(ctx, normalQuery)
+	videos, warning := a.unmatchedQBVideos(ctx, query)
+	normalRecords, positions, normalTotal, err := a.mediaPageRecords(ctx, normalQuery, videos)
 	if err != nil {
 		return TorrentPage{}, err
 	}
 	if normalLimit == 0 {
 		normalRecords = nil
+		positions = nil
 	}
 	records := append(pinnedPage, normalRecords...)
 	total := normalTotal + len(pinnedRecords)
@@ -131,7 +133,19 @@ func (a *App) ListTorrentPage(ctx context.Context, query TorrentQuery) (TorrentP
 	if err != nil {
 		return TorrentPage{}, err
 	}
-	return TorrentPage{Items: items, Offset: query.Offset, Limit: query.Limit, Total: total}, nil
+	if len(positions) > 0 {
+		merged := make([]Torrent, 0, len(items)+len(positions))
+		for i := range len(items) + len(positions) {
+			if video, ok := positions[i-len(pinnedPage)]; ok {
+				merged = append(merged, video)
+			} else if len(items) > 0 {
+				merged = append(merged, items[0])
+				items = items[1:]
+			}
+		}
+		items = merged
+	}
+	return TorrentPage{Items: items, Offset: query.Offset, Limit: query.Limit, Total: total, QBVideoWarning: warning}, nil
 }
 
 type pinnedTorrent struct {

@@ -1,6 +1,6 @@
 <!-- 媒体视图负责种子筛选、自适应卡片布局和 qB 状态展示。 -->
 <script setup lang="ts">
-import { ChevronDown, Film, ListFilter, Play, RadioTower, RefreshCw, RotateCcw, Search } from '@lucide/vue';
+import { ChevronDown, ListFilter, Play, RadioTower, RefreshCw, RotateCcw, Search } from '@lucide/vue';
 import { computed, onBeforeUnmount, ref, watch } from 'vue';
 import {
   NAlert,
@@ -23,6 +23,8 @@ import { api } from '../api';
 import { useMediaDisplaySettings } from '../composables/useMediaDisplaySettings';
 import type { MediaFilterOptions, Site, Torrent, TorrentPageQuery } from '../types';
 import { formatByteSize, formatByteSpeed } from '../utils/format';
+import { siteCoverURL } from '../utils/cover';
+import MediaCover from './MediaCover.vue';
 import MediaQuickSettings from './MediaQuickSettings.vue';
 import QBDeleteButton from './QBDeleteButton.vue';
 import QBFileManager from './QBFileManager.vue';
@@ -73,7 +75,6 @@ const mediaFilterOptions = ref<MediaFilterOptions>({
 });
 const page = ref(1);
 const pageSize = ref(50);
-const failedCovers = ref(new Set<string>());
 const deleteTarget = ref<Torrent | null>(null);
 const deletingHash = ref('');
 const deleteError = ref('');
@@ -460,19 +461,9 @@ function formatDate(value?: string) {
   return date.toLocaleString();
 }
 
-/** 返回通过后端同源代理加载的封面地址。 */
-function coverProxyURL(torrent: Torrent) {
-  return `/api/torrents/${encodeURIComponent(torrent.site_id)}/${encodeURIComponent(torrent.id)}/cover`;
-}
-
-/** 返回封面是否可以尝试显示。 */
-function canShowCover(torrent: Torrent) {
-  return Boolean(torrent.cover_url) && !failedCovers.value.has(`${torrent.site_id}:${torrent.id}`);
-}
-
-/** 封面代理加载失败时切换到站点占位图。 */
-function markCoverFailed(torrent: Torrent) {
-  failedCovers.value = new Set(failedCovers.value).add(`${torrent.site_id}:${torrent.id}`);
+function coverKey(torrent: Torrent) {
+  const qb = torrent.qb_status;
+  return [torrent.cover_url, qb?.hash, !!qb?.added, (qb?.progress ?? 0) >= 1].join(':');
 }
 
 /** 在浏览器新标签页打开已关联 qB 任务的播放页。 */
@@ -552,8 +543,8 @@ async function deleteQBTask(deleteFiles: boolean) {
     <NCard :bordered="false">
       <div class="media-toolbar">
         <div>
-          <h2>媒体</h2>
-          <p class="muted">汇总展示所有站点缓存结果，也可以切换到单个站点查看。</p>
+          <h2>站点</h2>
+          <p class="muted">浏览站点种子并管理下载。已下载的视频可在“全部视频”中查看。</p>
         </div>
         <div class="media-toolbar-controls">
           <NSpace class="media-filters">
@@ -755,17 +746,16 @@ async function deleteQBTask(deleteFiles: boolean) {
     <div v-if="torrents.length" class="media-list" :class="layoutClass" :style="layoutStyle">
       <NCard v-for="torrent in torrents" :key="`${torrent.site_id}:${torrent.id}`" :bordered="false" class="media-item">
         <div class="media-poster">
-          <img
-            v-if="canShowCover(torrent)"
-            :src="coverProxyURL(torrent)"
+          <MediaCover
+            :key="coverKey(torrent)"
+            :src="
+              torrent.cover_url || torrent.qb_status?.added || (!torrent.qb_status && torrent.info_hash_v1)
+                ? siteCoverURL(torrent)
+                : ''
+            "
             :alt="torrent.title"
-            loading="lazy"
-            @error="markCoverFailed(torrent)"
+            :label="torrent.site_id"
           />
-          <div v-else class="media-poster-placeholder">
-            <NIcon :component="Film" size="28" />
-            <span>{{ torrent.site_id }}</span>
-          </div>
           <NButton
             v-if="torrent.qb_status?.added"
             class="card-play-button"

@@ -15,10 +15,12 @@ import type {
   FileEntry,
   SeriesVideo,
 } from '../types';
+import { siteCoverURL } from '../utils/cover';
 import { formatByteSize } from '../utils/format';
 import QBDeleteButton from './QBDeleteButton.vue';
 import QBFileManager from './QBFileManager.vue';
 import MediaThumbnail from './MediaThumbnail.vue';
+import MediaCover from './MediaCover.vue';
 import MediaCanvas from './player/MediaCanvas.vue';
 import FilePickerDialog from './FilePickerDialog.vue';
 
@@ -61,8 +63,9 @@ const routeFilePath = computed(() => routeQuery('path'));
 const currentFile = computed(() => playback.value?.files.find((item) => item.index === selectedIndex.value) ?? null);
 const coverURL = computed(() => {
   const torrent = playback.value?.torrent;
-  if (!torrent?.cover_url) return '';
-  return `/api/torrents/${encodeURIComponent(torrent.site_id)}/${encodeURIComponent(torrent.id)}/cover`;
+  if (torrent) return siteCoverURL(torrent);
+  const hash = playback.value?.qb_hash;
+  return hash ? `/api/qb/torrents/${encodeURIComponent(hash)}/cover` : '';
 });
 const description = computed(() => {
   const torrent = playback.value?.torrent;
@@ -229,11 +232,6 @@ function formatDate(value?: string) {
   return Number.isNaN(date.getTime()) ? value : date.toLocaleString();
 }
 
-function otherCoverURL(torrent: PlaybackTorrent) {
-  if (!torrent.cover_url) return '';
-  return `/api/torrents/${encodeURIComponent(torrent.site_id)}/${encodeURIComponent(torrent.id)}/cover`;
-}
-
 function applyManifest(next: PlaybackContext, keepSelection: boolean) {
   const previous = keepSelection ? selectedIndex.value : null;
   playback.value = next;
@@ -266,12 +264,17 @@ async function browsePlaybackDirectory(path: string) {
   }
 }
 
+// 规范化播放地址、切换文件时一起保留返回入口，不把页面来源当作选集变化。
+function playbackQuery(selection: Record<string, string> = {}) {
+  return route.query.from === 'videos' ? { from: 'videos', ...selection } : selection;
+}
+
 function playbackRoute(next: PlaybackContext, retainSeries = true) {
   if (retainSeries && next.series) {
     return {
       name: 'playback-series',
       params: { series_id: next.series.id },
-      query: next.current_path ? { path: next.current_path } : {},
+      query: playbackQuery(next.current_path ? { path: next.current_path } : {}),
     };
   }
   const file = next.files.find((item) => item.index === next.current_file_index)?.name;
@@ -279,17 +282,17 @@ function playbackRoute(next: PlaybackContext, retainSeries = true) {
     return {
       name: 'playback',
       params: { site_id: next.torrent.site_id, torrent_id: next.torrent.id },
-      query: file ? { file } : {},
+      query: playbackQuery(file ? { file } : {}),
     };
   }
   if (next.source === 'qb' && next.qb_hash) {
     return {
       name: 'playback-qb',
       params: { hash: next.qb_hash },
-      query: file ? { file } : {},
+      query: playbackQuery(file ? { file } : {}),
     };
   }
-  return { name: 'playback-file', query: { path: next.current_path } };
+  return { name: 'playback-file', query: playbackQuery({ path: next.current_path }) };
 }
 
 async function normalizePlaybackURL(next: PlaybackContext) {
@@ -408,7 +411,7 @@ async function selectSeriesFile(file: SeriesVideo) {
     await router.push({
       name: 'playback-series',
       params: { series_id: context.series.id },
-      query: { path: file.path },
+      query: playbackQuery({ path: file.path }),
     });
   } catch (reason) {
     playerError.value = reason instanceof Error ? reason.message : '剧集选集切换失败';
@@ -422,12 +425,16 @@ async function openDirectoryEntry(file: FileEntry) {
   }
   if (file.media_type && file.path !== playback.value?.current_path) {
     preserveDirectoryOnNextLoad = true;
-    await router.push({ name: 'playback-file', query: { path: file.path } });
+    await router.push({ name: 'playback-file', query: playbackQuery({ path: file.path }) });
   }
 }
 
 async function openOther(torrent: PlaybackTorrent) {
-  await router.push({ name: 'playback', params: { site_id: torrent.site_id, torrent_id: torrent.id } });
+  await router.push({
+    name: 'playback',
+    params: { site_id: torrent.site_id, torrent_id: torrent.id },
+    query: playbackQuery(),
+  });
   window.scrollTo({ top: 0, behavior: 'smooth' });
 }
 
@@ -598,7 +605,9 @@ onBeforeUnmount(() => {
       :description="deletedQB.deleteFiles ? 'qBittorrent 已同时删除下载文件。' : '下载文件已保留。'"
     >
       <template #footer>
-        <NButton type="primary" @click="router.replace({ name: 'media' })">返回媒体页</NButton>
+        <NButton type="primary" @click="router.replace({ name: route.query.from === 'videos' ? 'videos' : 'media' })">{{
+          route.query.from === 'videos' ? '返回全部视频' : '返回站点'
+        }}</NButton>
       </template>
     </NResult>
 
@@ -945,13 +954,7 @@ onBeforeUnmount(() => {
                 @click="openOther(torrent)"
               >
                 <div class="other-cover">
-                  <img
-                    v-if="otherCoverURL(torrent)"
-                    :src="otherCoverURL(torrent)"
-                    :alt="torrent.title"
-                    loading="lazy"
-                  />
-                  <NIcon v-else :component="Film" size="22" />
+                  <MediaCover :src="siteCoverURL(torrent)" :alt="torrent.title" />
                 </div>
                 <span>
                   <strong>{{ torrent.title }}</strong>

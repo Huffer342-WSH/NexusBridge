@@ -9,7 +9,13 @@ const routes: RouteRecordRaw[] = [
     path: '/media',
     name: 'media',
     component: MediaView,
-    meta: { page: 'media', title: '媒体库' },
+    meta: { page: 'media', title: '站点' },
+  },
+  {
+    path: '/videos',
+    name: 'videos',
+    component: () => import('./components/VideosView.vue'),
+    meta: { page: 'videos', title: '全部视频' },
   },
   {
     path: '/libraries',

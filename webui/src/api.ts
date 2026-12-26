@@ -44,6 +44,8 @@ import type {
   PlaybackContext,
   TorrentPage,
   TorrentPageQuery,
+  VideoPage,
+  VideoPageQuery,
   SiteFetchJob,
   SiteFetchRequest,
   SeriesDetail,
@@ -115,6 +117,17 @@ export const api = {
       method: 'POST',
       body: JSON.stringify(attendance),
     }),
+  videos: (query: VideoPageQuery, refresh = false, signal?: AbortSignal) => {
+    const params = new URLSearchParams({
+      offset: String(query.offset),
+      limit: String(query.limit),
+      sort: query.sort,
+      source: query.source,
+    });
+    if (query.q.trim()) params.set('q', query.q.trim());
+    if (refresh) params.set('refresh', 'true');
+    return request<VideoPage>('/api/videos?' + params, { signal });
+  },
   torrents: (query: TorrentPageQuery) => {
     const params = new URLSearchParams({
       offset: String(query.offset),

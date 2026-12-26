@@ -192,6 +192,9 @@ func (a *App) UpdateQBFiles(ctx context.Context, hash string, req QBFileRequest)
 	}
 	defer func() {
 		a.invalidateQBPoll()
+		a.qbVideos.mu.Lock()
+		delete(a.qbVideos.files, hash)
+		a.qbVideos.mu.Unlock()
 	}()
 	switch req.Action {
 	case "delete":

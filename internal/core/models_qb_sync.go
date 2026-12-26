@@ -17,10 +17,11 @@ type QBTorrentUpdate struct {
 
 // QBPollResult 表示一次 qB sync/maindata 增量同步结果。
 type QBPollResult struct {
-	RID        int               `json:"rid"`
-	FullUpdate bool              `json:"full_update"`
-	Connected  bool              `json:"connected"`
-	Updated    int               `json:"updated"`
-	Removed    int               `json:"removed"`
-	Updates    []QBTorrentUpdate `json:"updates"`
+	VideoRevision int               `json:"video_revision"`
+	RID           int               `json:"rid"`
+	FullUpdate    bool              `json:"full_update"`
+	Connected     bool              `json:"connected"`
+	Updated       int               `json:"updated"`
+	Removed       int               `json:"removed"`
+	Updates       []QBTorrentUpdate `json:"updates"`
 }

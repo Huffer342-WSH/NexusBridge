@@ -2,6 +2,7 @@
 <script setup lang="ts">
 import {
   CloudDownload,
+  Clapperboard,
   Database,
   ExternalLink,
   Film,
@@ -57,7 +58,7 @@ import type {
   QBPollResult,
 } from './types';
 
-type PageKey = 'media' | 'libraries' | 'files' | 'logs' | 'settings';
+type PageKey = 'media' | 'videos' | 'libraries' | 'files' | 'logs' | 'settings';
 type SettingsPageKey = 'sites' | 'media-libraries' | 'network' | 'qbittorrent' | 'mihomo';
 type SiteCredentialDraft = { user_agent: string; cookie: string };
 
@@ -77,7 +78,8 @@ const themeOverrides: GlobalThemeOverrides = {
 };
 
 const navItems: Array<{ key: PageKey; label: string; icon: typeof CloudDownload; to: string }> = [
-  { key: 'media', label: '媒体', icon: CloudDownload, to: '/media' },
+  { key: 'media', label: '站点', icon: CloudDownload, to: '/media' },
+  { key: 'videos', label: '全部视频', icon: Clapperboard, to: '/videos' },
   { key: 'libraries', label: '媒体库', icon: Film, to: '/libraries' },
   { key: 'files', label: '文件', icon: FolderOpen, to: '/files' },
   { key: 'logs', label: '日志', icon: ScrollText, to: '/logs' },
@@ -99,6 +101,7 @@ const health = ref<Health | null>(null);
 const sites = ref<Site[]>([]);
 const torrents = ref<Torrent[]>([]);
 const torrentTotal = ref(0);
+const videosRevision = ref(0);
 const mediaQuery = ref<TorrentPageQuery>({
   offset: 0,
   limit: 50,
@@ -137,6 +140,7 @@ const qbOptimisticUntil = new Map<string, number>();
 const qbOptimisticUpdateDelayMs = 800;
 type QBFilterBucket = 'absent' | 'incomplete' | 'complete';
 let qbFilterBuckets = new Map<string, QBFilterBucket>();
+let qbVideoRevision: number | undefined;
 let filteredPageReloadQueued = false;
 let torrentPageRequestVersion = 0;
 const autoFetchedSites = new Set<string>();
@@ -147,8 +151,9 @@ const activePage = computed(() => route.meta.page as PageKey | 'playback' | 'not
 const activeSettingsPage = computed(() => route.meta.settingsPage as SettingsPageKey | undefined);
 const currentTitle = computed(() => (typeof route.meta.title === 'string' ? route.meta.title : 'NexusBridge'));
 const playbackReturn = computed(() => {
+  if (route.query.from === 'videos') return { path: '/videos', label: '返回全部视频' };
   if (route.name === 'playback-series') return { path: '/libraries', label: '返回媒体库' };
-  return { path: '/media', label: '返回媒体库' };
+  return { path: '/media', label: '返回站点' };
 });
 const isPlaybackLayout = computed(() => route.meta.layout === 'playback');
 
@@ -166,6 +171,8 @@ const currentViewProps = computed<Record<string, unknown>>(() => {
         qbConnected: qbConnected.value,
         qbStatusReady: qbStatusReady.value,
       };
+    case 'videos':
+      return { revision: videosRevision.value };
     case 'files':
       return { sites: sites.value };
     case 'settings-sites':
@@ -289,6 +296,9 @@ function applyQBPollResult(result: QBPollResult, refreshPage: boolean) {
   }
   qbFilterBuckets = nextBuckets;
   const query = mediaQuery.value;
+  const videosChanged = qbVideoRevision !== undefined && qbVideoRevision !== result.video_revision;
+  qbVideoRevision = result.video_revision;
+  if (activePage.value === 'videos' && (refreshPage || videosChanged)) videosRevision.value++;
   if (refreshPage || qbFilterMembershipChanged(previousBuckets, nextBuckets, query)) {
     scheduleMediaPageReload();
   }
@@ -303,7 +313,7 @@ const {
   markReady: markQBStatusReady,
 } = useQBStatusPolling({
   config: qbConfig,
-  isForeground: () => loggedIn.value && activePage.value === 'media',
+  isForeground: () => loggedIn.value && (activePage.value === 'media' || activePage.value === 'videos'),
   applyResult: applyQBPollResult,
 });
 
@@ -845,7 +855,7 @@ watch(isPlaybackLayout, (playbackLayout, previous) => {
             <span>{{ health?.addr ?? '0.0.0.0:8090' }}</span>
           </div>
           <NButton
-            v-if="!showLogin && activePage !== 'libraries' && activePage !== 'logs'"
+            v-if="!showLogin && activePage !== 'libraries' && activePage !== 'logs' && activePage !== 'videos'"
             type="primary"
             :loading="loading"
             @click="() => refresh()"

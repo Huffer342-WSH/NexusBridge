@@ -27,14 +27,32 @@ type CoverImage struct {
 	FileSize    int64
 	ModTime     time.Time
 	FromCache   bool
+	Local       bool
+	Data        []byte
 }
 
-// FetchTorrentCover 返回本地持久缓存中的封面，缓存未命中时同步下载。
+// FetchTorrentCover 优先使用站点封面及其缓存，失败时尝试同一种子的已下载文件。
 func (a *App) FetchTorrentCover(ctx context.Context, siteID, torrentID string) (CoverImage, error) {
 	torrent, err := a.getTorrent(ctx, siteID, torrentID)
 	if err != nil {
 		return CoverImage{}, err
 	}
+	cover, siteErr := a.siteCover(ctx, torrent)
+	if siteErr == nil || ctx.Err() != nil {
+		return cover, siteErr
+	}
+	hash, err := a.torrentQBHash(ctx, torrent)
+	if err != nil {
+		return CoverImage{}, siteErr
+	}
+	hash = firstNonEmpty(hash, torrent.DetailInfoHash)
+	if hash == "" {
+		return CoverImage{}, siteErr
+	}
+	return a.FetchQBCover(ctx, hash, nil)
+}
+
+func (a *App) siteCover(ctx context.Context, torrent Torrent) (CoverImage, error) {
 	if strings.TrimSpace(torrent.CoverURL) == "" {
 		return CoverImage{}, fmt.Errorf("torrent cover url is empty")
 	}

@@ -17,6 +17,51 @@ import (
 
 const TorrentSizeIndexVersion = 2
 
+// VideoSiteRecord 为本机视频提供精确哈希匹配所需的站点摘要。
+type VideoSiteRecord struct {
+	SiteID    string
+	TorrentID string
+	Title     string
+	HasCover  bool
+}
+
+// VideoSitesByHash 按种子哈希建立站点索引，同一哈希优先选取有封面的站点记录。
+func (s *SQLiteStore) VideoSitesByHash(ctx context.Context) (map[string]VideoSiteRecord, error) {
+	rows, err := s.db.QueryContext(ctx, `
+SELECT t.site_id,t.torrent_id,t.title,t.cover_url<>'',
+       COALESCE(f.info_hash_v1,''),COALESCE(f.info_hash_v2,''),t.detail_info_hash
+FROM torrents t LEFT JOIN torrent_files f USING(site_id,torrent_id)
+WHERE f.info_hash_v1<>'' OR f.info_hash_v2<>'' OR t.detail_info_hash<>''
+ORDER BY (t.cover_url<>'') DESC,t.site_id,t.torrent_id`)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	result := map[string]VideoSiteRecord{}
+	for rows.Next() {
+		var record VideoSiteRecord
+		var hashes [3]string
+		if err := rows.Scan(&record.SiteID, &record.TorrentID, &record.Title, &record.HasCover, &hashes[0], &hashes[1], &hashes[2]); err != nil {
+			return nil, err
+		}
+		for _, raw := range hashes {
+			hash := strings.ToLower(strings.TrimSpace(raw))
+			if hash == "" {
+				continue
+			}
+			if _, ok := result[hash]; !ok {
+				result[hash] = record
+			}
+			if len(hash) == 64 {
+				if _, ok := result[hash[:40]]; !ok {
+					result[hash[:40]] = record
+				}
+			}
+		}
+	}
+	return result, rows.Err()
+}
+
 // TorrentFileRecord 表示 torrent 文件的数据库元数据和按需读取的数据。
 type TorrentFileRecord struct {
 	SiteID           string
