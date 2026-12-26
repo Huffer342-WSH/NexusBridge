@@ -426,6 +426,8 @@ export type MihomoSettings = {
   config_dir: string;
   default_config_dir: string;
   config_path: string;
+  config_exists: boolean;
+  backup_path?: string;
   providers: MihomoProvider[];
 };
 
@@ -433,6 +435,9 @@ export type MihomoProviderCreateRequest = {
   config_dir: string;
   name: string;
   url: string;
+  kind: 'monthly' | 'quota';
+  template_source: 'builtin' | 'github';
+  apply_template: boolean;
 };
 
 export type DownloadPreview = {

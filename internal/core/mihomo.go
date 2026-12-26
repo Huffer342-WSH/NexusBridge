@@ -41,7 +41,7 @@ func (a *App) SaveMihomoConfigDir(ctx context.Context, configDir string) (mihomo
 func (a *App) AddMihomoProvider(ctx context.Context, request mihomo.AddProviderRequest) (mihomo.Settings, error) {
 	a.mihomoMu.Lock()
 	defer a.mihomoMu.Unlock()
-	settings, err := mihomo.AddProvider(request)
+	settings, err := mihomo.AddProviderWithTransport(ctx, request, &a.httpTransport)
 	if err != nil {
 		return mihomo.Settings{}, err
 	}
