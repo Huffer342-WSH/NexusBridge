@@ -244,3 +244,156 @@ test('站点、全部视频和媒体库独立导航，库外 qB 视频可按文�
   await expect(page.locator('.video-grid')).toHaveCount(0);
   await expect(page.getByText('Local browser library', { exact: true }).first()).toBeVisible();
 });
+
+test('MKV 兼容音频实际输出，暂停和跨片段定位时字幕跟随视频', async ({ page }) => {
+  await page.addInitScript(() => {
+    // 在真实输出链路旁接频谱分析器，不替换解码或播放。
+    const create = AudioContext.prototype.createGain;
+    AudioContext.prototype.createGain = function () {
+      const gain = create.call(this);
+      const analyser = this.createAnalyser();
+      gain.connect(analyser);
+      analyser.smoothingTimeConstant = 0;
+      const samples = new Float32Array(analyser.frequencyBinCount);
+      Object.assign(window, {
+        tone: () => {
+          analyser.getFloatFrequencyData(samples);
+          const peak = Math.max(...samples);
+          if (peak < -70) return 0;
+          return Math.round((samples.indexOf(peak) * this.sampleRate) / analyser.fftSize / 100);
+        },
+      });
+      return gain;
+    };
+  });
+  const path = encodeURIComponent(process.env.NB_TEST_MKV!);
+  await page.goto('/play/file?path=' + path);
+  const video = page.locator('video').first();
+  await expect(video).toBeVisible();
+  await page.locator('h1').first().click();
+  await video.evaluate((v: HTMLVideoElement) => v.play());
+  const tone = () => page.evaluate(() => (window as unknown as { tone?: () => number }).tone?.());
+  await expect.poll(tone).toBe(4);
+  await expect(page.locator('.art-control-fullscreen')).toHaveCount(1);
+  const subtitle = page.locator('.art-subtitle');
+  await expect(subtitle).toContainText('Opening');
+  const details = page.locator('.playback-description');
+  await expect(details).toContainText('未指定外挂字幕');
+  await expect(details).not.toContainText('MKV 内嵌');
+  await expect(details).not.toContainText('字幕 · 3');
+  await video.evaluate((v: HTMLVideoElement) => {
+    v.pause();
+    v.currentTime = 13;
+  });
+  await expect.poll(tone).toBe(0);
+  await expect(subtitle).toContainText('After seek');
+  // 固定同一帧，比较大黑边、无黑边和恢复竖屏后的真实字幕位置。
+  const player = page.locator('.art-video-player');
+  for (const height of [720, 270, 640]) {
+    await player.evaluate((el, h) => {
+      el.style.width = '480px';
+      el.style.height = h + 'px';
+    }, height);
+    await player.hover();
+    await expect
+      .poll(() =>
+        player.evaluate((el) => {
+          const v = el.querySelector('video')!;
+          const rect = v.getBoundingClientRect();
+          const text = el.querySelector('.art-subtitle')!.getBoundingClientRect();
+          const progress = el.querySelector<HTMLElement>('.art-progress')!;
+          const edge = rect.top + (rect.height + (rect.width * v.videoHeight) / v.videoWidth) / 2;
+          const limit = el.getBoundingClientRect().top + progress.offsetTop;
+          return rect.height > 300
+            ? text.top >= edge && text.top <= edge + 12 && text.bottom <= limit + 1
+            : Math.abs(text.bottom - limit) <= 1;
+        }),
+      )
+      .toBe(true);
+    if (height === 270) {
+      await page.mouse.move(0, 0);
+      await expect
+        .poll(() =>
+          player.evaluate(
+            (el) =>
+              el.getBoundingClientRect().bottom - el.querySelector('.art-subtitle')!.getBoundingClientRect().bottom,
+          ),
+        )
+        .toBeLessThan(14);
+    }
+  }
+  await player.evaluate((el) => {
+    el.style.removeProperty('width');
+    el.style.removeProperty('height');
+  });
+  await video.evaluate((v: HTMLVideoElement) => v.play());
+  await expect.poll(tone).toBe(9);
+  await page.locator('.art-video-player').click({ position: { x: 45, y: 45 } });
+  const cueStart = () => video.evaluate((v: HTMLVideoElement) => v.textTracks[0]?.cues?.[1]?.startTime ?? 0);
+  const before = await cueStart();
+  await page.keyboard.press('BracketLeft');
+  await expect.poll(cueStart).toBeCloseTo(before - 0.2, 2);
+  await page.keyboard.press('BracketRight');
+  await expect.poll(cueStart).toBeCloseTo(before, 2);
+  await video.evaluate((v: HTMLVideoElement) => v.play());
+  await expect.poll(tone).toBe(9);
+  await video.evaluate((v: HTMLVideoElement) => {
+    v.muted = true;
+  });
+  await expect.poll(tone).toBe(0);
+
+  const saved = await page.request.put('/api/playback/external-subtitle', {
+    data: { video_path: process.env.NB_TEST_MKV, subtitle_path: process.env.NB_TEST_SUBTITLE },
+  });
+  expect(saved.ok()).toBeTruthy();
+  await page.reload();
+  await expect(details).toContainText('外挂字幕 · test.srt');
+  await expect(details).not.toContainText('MKV 内嵌');
+  await details.getByRole('button', { name: '移除关联' }).click();
+  await expect(details).toContainText('未指定外挂字幕');
+});
+
+test('MKV 首次按浏览器语言选轨，手选和关闭在重载后保留且不同浏览器隔离', async ({ browser, baseURL }) => {
+  const url = '/play/file?path=' + encodeURIComponent(process.env.NB_TEST_MKV!);
+  for (const [locale, label] of [
+    ['zh-TW', '繁體中文'],
+    ['zh-CN', '简体中文'],
+    ['de-DE', 'English'],
+  ]) {
+    const page = await browser.newPage({ baseURL, locale });
+    try {
+      await page.goto(url);
+      const settings = page.locator('.art-control-setting');
+      const subtitle = page.locator('.art-setting-item').filter({ has: page.getByText('字幕', { exact: true }) });
+      const check = async (expected: string) => {
+        await settings.click();
+        await expect(subtitle).toContainText(expected);
+      };
+      await check(label);
+      if (locale !== 'zh-TW') continue;
+      await subtitle.click();
+      await page.getByText('简体中文', { exact: true }).click();
+      await page.reload();
+      await check('简体中文');
+      await subtitle.click();
+      await page.locator('.art-settings').getByText('关闭', { exact: true }).click();
+      await page.reload();
+      await check('关闭');
+      await page.locator('video').evaluate((video: HTMLVideoElement) => {
+        video.pause();
+        video.currentTime = 1;
+      });
+      await expect(page.locator('.art-subtitle')).toBeEmpty();
+      await expect(page.locator('video track[src^="blob:"]')).toHaveCount(0);
+      await page.goto('/play/file?path=' + encodeURIComponent(process.env.NB_TEST_OTHER_MKV!));
+      await check('繁體中文');
+      await page.goto(url);
+      await check('关闭');
+      await subtitle.click();
+      await page.getByText('English', { exact: true }).click();
+      await expect(page.locator('video track[src^="blob:"]')).toHaveCount(1);
+    } finally {
+      await page.close();
+    }
+  }
+});

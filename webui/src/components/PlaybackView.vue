@@ -54,7 +54,6 @@ watch(
 const otherTorrents = ref<PlaybackTorrent[]>([]);
 const selectedIndex = ref<number | null>(null);
 const playerError = ref('');
-const autoplayBlocked = ref(false);
 const mediaTab = ref('episodes');
 const directory = ref<FileBrowseResult | null>(null);
 const directoryLoading = ref(false);
@@ -372,7 +371,6 @@ async function loadPlayback() {
   error.value = '';
   otherError.value = '';
   playerError.value = '';
-  autoplayBlocked.value = false;
 
   try {
     await refreshManifest(token, false, preserveDirectory);
@@ -413,7 +411,6 @@ async function loadPlayback() {
 async function selectFile(file: PlaybackMedia) {
   if (!file.available) return;
   playerError.value = '';
-  autoplayBlocked.value = false;
   const context = playback.value;
   if (!context) return;
   const target = playbackRoute({ ...context, current_file_index: file.index }, false);
@@ -424,7 +421,6 @@ async function selectSeriesFile(file: SeriesVideo) {
   const context = playback.value;
   if (!context?.series || !file.available || file.path === context.current_path) return;
   playerError.value = '';
-  autoplayBlocked.value = false;
   try {
     await api.selectSeriesVideo(context.series.id, { path: file.path });
     preserveDirectoryOnNextLoad = true;
@@ -642,19 +638,16 @@ onBeforeUnmount(() => {
             <MediaCanvas
               v-if="currentFile && !releasing"
               :media="currentFile"
+              :video-path="playback.current_path"
               :poster="coverURL"
               :title="playback.title"
               @error="playerError = $event"
-              @autoplay-blocked="autoplayBlocked = true"
             />
             <NEmpty v-else description="当前没有已下载数据可供浏览器尝试播放" />
           </div>
 
           <NAlert v-if="currentFile && currentFile.progress < 1" type="warning" :bordered="false">
             该文件尚未下载完成。浏览器可以尝试读取已有数据，但跳转到缺失片段时可能停止或报错。
-          </NAlert>
-          <NAlert v-if="autoplayBlocked" type="info" :bordered="false">
-            浏览器阻止了自动播放，请在播放器中点击播放。
           </NAlert>
           <NAlert v-if="playerError" type="error" :bordered="false">{{ playerError }}</NAlert>
 
@@ -676,9 +669,6 @@ onBeforeUnmount(() => {
                 <NTag size="small" v-if="playback.qb_status">{{ playback.qb_status.state || 'qB 已关联' }}</NTag>
                 <NTag size="small" v-if="currentFile" :type="currentFile.complete ? 'success' : 'warning'">
                   {{ mediaLabel(currentFile.media_type) }} · {{ formatByteSize(currentFile.size) }}
-                </NTag>
-                <NTag size="small" v-if="currentFile?.subtitles?.length" type="info">
-                  字幕 · {{ currentFile.subtitles.length }}
                 </NTag>
                 <NButton
                   v-if="titleClipped"
@@ -722,7 +712,7 @@ onBeforeUnmount(() => {
               <div class="external-subtitle-copy">
                 <NIcon :component="Paperclip" />
                 <span v-if="playback.external_subtitle" :title="playback.external_subtitle.subtitle_path">
-                  {{ playback.external_subtitle.subtitle_path }}
+                  外挂字幕 · {{ baseName(playback.external_subtitle.subtitle_path) }}
                   <small v-if="!playback.external_subtitle.available"> · 文件暂不可用</small>
                 </span>
                 <span v-else class="muted">未指定外挂字幕</span>
@@ -742,23 +732,6 @@ onBeforeUnmount(() => {
                   移除关联
                 </NButton>
               </NSpace>
-            </div>
-            <div v-if="currentFile?.subtitles?.length" class="subtitle-management-list">
-              <div
-                v-for="subtitle in currentFile.subtitles"
-                :key="`${subtitle.external ? 'external' : 'embedded'}:${subtitle.track_id}`"
-                class="subtitle-management-item"
-              >
-                <span :title="subtitle.label">{{ subtitle.label }}</span>
-                <NSpace size="small">
-                  <NTag size="small" :type="subtitle.external ? 'success' : 'info'">
-                    {{ subtitle.external ? '外挂' : 'MKV 内嵌' }}
-                  </NTag>
-                  <NTag size="small">{{ subtitle.codec.toUpperCase() }}</NTag>
-                  <NTag v-if="subtitle.rich_url" size="small" type="warning">ASS 富样式</NTag>
-                </NSpace>
-              </div>
-              <small class="muted">播放时可在播放器设置中的“字幕”切换轨道、关闭字幕或调整时间偏移。</small>
             </div>
             <NAlert v-if="subtitleError" type="error" :bordered="false">{{ subtitleError }}</NAlert>
             <p v-if="playback.source !== 'file'" class="playback-summary">{{ description }}</p>

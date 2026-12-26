@@ -7,7 +7,9 @@ import modernWasmUrl from 'jassub/dist/wasm/jassub-worker-modern.wasm?url';
 import workerUrl from 'jassub/dist/wasm/jassub-worker.js?url';
 import wasmUrl from 'jassub/dist/wasm/jassub-worker.wasm?url';
 import { nextTick, onBeforeUnmount, onMounted, ref } from 'vue';
-import type { PlaybackSubtitle } from '../../types';
+import { subtitlePreference } from './subtitlePreference';
+import { attachCompatAudio } from './compatAudio';
+import type { PlaybackMedia, PlaybackSubtitle } from '../../types';
 
 const props = defineProps<{
   source: string;
@@ -16,6 +18,8 @@ const props = defineProps<{
   poster?: string;
   title: string;
   subtitles: PlaybackSubtitle[];
+  subtitleKey?: string;
+  compatAudioCodec?: PlaybackMedia['compat_audio_codec'];
 }>();
 
 const emit = defineEmits<{
@@ -29,7 +33,12 @@ let jassub: JassubInstance | undefined;
 let activeSubtitle: PlaybackSubtitle | undefined;
 let richSubtitlesAvailable = false;
 
+let audio: ReturnType<typeof attachCompatAudio>;
+let autoplayTimer: number | undefined;
 function destroyPlayer() {
+  window.clearTimeout(autoplayTimer);
+  audio?.dispose();
+  audio = undefined;
   player?.destroy(false);
   player = undefined;
   jassub = undefined;
@@ -93,13 +102,37 @@ function selectSubtitle(art: Artplayer, subtitle?: PlaybackSubtitle) {
   return escapeHTML(subtitle.label);
 }
 
+// 控制栏隐藏时只预留底部间距，宽黑边仍优先贴近画面。
+function positionTextSubtitles(art: Artplayer) {
+  const { $video, $subtitle, $progress, $controls } = art.template;
+  function update() {
+    if (!$video.videoWidth || !$subtitle.offsetHeight) return;
+    const height = $video.clientHeight;
+    const pictureHeight = Math.min(height, ($video.clientWidth * $video.videoHeight) / $video.videoWidth);
+    const belowPicture = $video.offsetTop + (height + pictureHeight) / 2 + 8;
+    const limit = art.template.$player.classList.contains('art-hover') ? $progress.offsetTop : height - 12;
+    const aboveProgress = limit - $subtitle.offsetHeight;
+    $subtitle.style.bottom = 'auto';
+    $subtitle.style.top = `${Math.max(0, Math.min(belowPicture, aboveProgress))}px`;
+  }
+
+  art.on('control', update);
+  art.on('hover', update);
+  const observer = new ResizeObserver(update);
+  for (const element of [$video, $subtitle, $progress, $controls]) observer.observe(element);
+  $video.addEventListener('resize', update);
+  art.on('destroy', () => {
+    observer.disconnect();
+    $video.removeEventListener('resize', update);
+  });
+}
+
 async function mountPlayer() {
   await nextTick();
   if (!container.value) return;
   destroyPlayer();
   const extension = props.name.split('.').pop()?.toLowerCase() ?? '';
-  const selectedSubtitle =
-    props.subtitles.find((item) => item.forced) ?? props.subtitles.find((item) => item.default) ?? props.subtitles[0];
+  const { selected: selectedSubtitle, remember } = subtitlePreference(props.subtitleKey, props.subtitles);
   const useRichSubtitle = Boolean(selectedSubtitle?.rich_url && supportsRichSubtitles());
   const settings: Setting[] = props.subtitles.length
     ? [
@@ -116,7 +149,9 @@ async function mountPlayer() {
             { html: '关闭', default: !selectedSubtitle, subtitle: undefined },
           ],
           onSelect(this: Artplayer, item: SettingOption) {
-            return selectSubtitle(this, item.subtitle as PlaybackSubtitle | undefined);
+            const track = item.subtitle as PlaybackSubtitle | undefined;
+            remember(track);
+            return selectSubtitle(this, track);
           },
         },
       ]
@@ -140,7 +175,7 @@ async function mountPlayer() {
     url: props.source,
     type: extension,
     poster: props.poster,
-    autoplay: true,
+    autoplay: false,
     lang: 'zh-cn',
     theme: '#2563eb',
     hotkey: true,
@@ -164,7 +199,7 @@ async function mountPlayer() {
         ]
       : [],
     playbackRate: true,
-    subtitleOffset: Boolean(selectedSubtitle),
+    subtitleOffset: props.subtitles.length > 0,
     fullscreen: true,
     fullscreenWeb: true,
     airplay: true,
@@ -205,8 +240,54 @@ async function mountPlayer() {
     }
   }
   player.on('video:error', () => emit('error', '浏览器无法加载或解码这个视频源文件'));
-  player.on('ready', () => {
-    void Promise.resolve(player?.play()).catch(() => emit('autoplayBlocked'));
+  const art = player;
+  if (props.subtitles.length) {
+    if (!selectedSubtitle) art.subtitle.show = false;
+    positionTextSubtitles(art);
+  }
+  audio = attachCompatAudio(art.video, props.source, props.compatAudioCodec, (message) => emit('error', message));
+  let ready = false;
+  let started = false;
+  let waiting = Boolean(art.option.subtitle?.url);
+  let buffering = Boolean(audio);
+  audio?.ready.then(() => {
+    buffering = false;
+    if (!waiting) start();
+  });
+  function start() {
+    if (!ready || started || art !== player) return;
+    started = true;
+    window.clearTimeout(autoplayTimer);
+    if (audio?.blocked()) {
+      emit('autoplayBlocked');
+      return;
+    }
+    void Promise.resolve(art.play()).catch(() => emit('autoplayBlocked'));
+  }
+  // 首次加载和跳转可能落在字幕中段，此时浏览器未必再次发送 cuechange。
+  function refreshCues() {
+    art.video.querySelector('track')?.track.dispatchEvent(new Event('cuechange'));
+  }
+  art.on('video:seeked', refreshCues);
+  function adjustSubtitle(delta: number) {
+    if (!activeSubtitle || !art.subtitle.show || !art.subtitle.cues.length) return;
+    art.subtitleOffset = Math.max(-10, Math.min(10, Number((art.subtitleOffset + delta).toFixed(1))));
+  }
+  art.hotkey.add('BracketLeft', () => adjustSubtitle(-0.2));
+  art.hotkey.add('BracketRight', () => adjustSubtitle(0.2));
+  art.once('video:playing', () => remember(activeSubtitle));
+  art.on('video:play', () => {
+    started = true;
+  });
+  art.on('subtitleLoad', () => {
+    refreshCues();
+    waiting = false;
+    if (!buffering) start();
+  });
+  art.on('ready', () => {
+    ready = true;
+    if (waiting || buffering) autoplayTimer = window.setTimeout(start, 3000);
+    else start();
   });
 }
 

@@ -70,6 +70,28 @@ func TestLocalQBWebUI(t *testing.T) {
 	}))
 	defer server.Close()
 	pack.track(t, client)
+	// 合成含 E-AC-3 5.1 和跨分段时间轴字幕的真实 MKV。
+	dir := t.TempDir()
+	mkv := filepath.Join(dir, "compat.mkv")
+	sub := filepath.Join(dir, "test.srt")
+	if err := os.WriteFile(sub, []byte("1\n00:00:00,000 --> 00:00:04,000\nOpening\n\n2\n00:00:12,500 --> 00:00:17,000\nAfter seek\n"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	makeMKV := exec.CommandContext(t.Context(), "ffmpeg", "-v", "error",
+		"-f", "lavfi", "-i", "testsrc2=size=320x180:rate=12:duration=18",
+		"-f", "lavfi", "-i", "sine=frequency=440:duration=12:sample_rate=48000[a];sine=frequency=880:duration=6:sample_rate=48000[b];[a][b]concat=n=2:v=0:a=1",
+		"-i", sub, "-map", "0:v", "-map", "1:a", "-map", "2:s", "-map", "2:s", "-map", "2:s",
+		"-metadata:s:s:0", "language=eng", "-metadata:s:s:0", "title=English", "-disposition:s:0", "default",
+		"-metadata:s:s:1", "language=chi", "-metadata:s:s:1", "title=简体中文", "-disposition:s:1", "0",
+		"-metadata:s:s:2", "language=chi", "-metadata:s:s:2", "title=繁體中文", "-disposition:s:2", "0",
+		"-c:v", "libx264", "-preset", "ultrafast", "-g", "12", "-ac", "6", "-c:a", "eac3", "-c:s", "srt", mkv)
+	if output, err := makeMKV.CombinedOutput(); err != nil {
+		t.Fatalf("生成 MKV: %v %s", err, output)
+	}
+	otherMKV := filepath.Join(dir, "other.mkv")
+	if err := os.Link(mkv, otherMKV); err != nil {
+		t.Fatal(err)
+	}
 	cmd := exec.CommandContext(t.Context(), "node", "node_modules/@playwright/test/cli.js", "test")
 	cmd.Dir = "../webui"
 	// 浏览器只需要访问 NexusBridge，不能继承两个 qB 的临时登录口令。
@@ -78,7 +100,7 @@ func TestLocalQBWebUI(t *testing.T) {
 			cmd.Env = append(cmd.Env, item)
 		}
 	}
-	cmd.Env = append(cmd.Env, "NB_TEST_PROXY="+proxyURL, "NB_TEST_APP="+server.URL, "NB_TEST_VIDEO_HASH="+independent.hash, "NB_TEST_HASH="+pack.hash, "NB_TEST_LIBRARY="+lib.ID)
+	cmd.Env = append(cmd.Env, "NB_TEST_MKV="+mkv, "NB_TEST_OTHER_MKV="+otherMKV, "NB_TEST_SUBTITLE="+sub, "NB_TEST_PROXY="+proxyURL, "NB_TEST_APP="+server.URL, "NB_TEST_VIDEO_HASH="+independent.hash, "NB_TEST_HASH="+pack.hash, "NB_TEST_LIBRARY="+lib.ID)
 	output, err := cmd.CombinedOutput()
 	if err != nil {
 		t.Fatalf("Playwright: %v\n%s", err, output)

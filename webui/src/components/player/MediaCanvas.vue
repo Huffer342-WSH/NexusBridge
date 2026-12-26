@@ -6,6 +6,7 @@ import type { PlaybackMedia } from '../../types';
 
 const props = defineProps<{
   media: PlaybackMedia;
+  videoPath: string;
   poster?: string;
   title: string;
 }>();
@@ -20,6 +21,12 @@ const NativeVideo = defineAsyncComponent(() => import('./NativeVideo.vue'));
 const VidstackAudio = defineAsyncComponent(() => import('./VidstackAudio.vue'));
 const NativeAudio = defineAsyncComponent(() => import('./NativeAudio.vue'));
 const NativeImageViewer = defineAsyncComponent(() => import('./NativeImageViewer.vue'));
+
+const subtitleKey = computed(() =>
+  /\.mkv$/i.test(props.media.name)
+    ? JSON.stringify([props.videoPath || props.media.stream_url, props.media.size])
+    : undefined,
+);
 
 const renderer = computed(() => {
   if (props.media.media_type === 'video') {
@@ -42,7 +49,11 @@ const renderer = computed(() => {
       :name="media.name"
       :poster="poster"
       :title="title"
-      v-bind="media.media_type === 'video' ? { subtitles: media.subtitles ?? [] } : {}"
+      v-bind="
+        media.media_type === 'video'
+          ? { subtitles: media.subtitles ?? [], subtitleKey, compatAudioCodec: media.compat_audio_codec }
+          : {}
+      "
       @error="emit('error', $event)"
       @autoplay-blocked="emit('autoplayBlocked')"
     />
