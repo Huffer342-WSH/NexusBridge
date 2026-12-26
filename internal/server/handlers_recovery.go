@@ -9,6 +9,21 @@ import (
 	"nexusbridge/internal/core"
 )
 
+// handleBrowseFiles 返回文件管理器目录内容和 qB 归属。
+func (s *Server) handleBrowseFiles(w http.ResponseWriter, r *http.Request) {
+	var request core.FileBrowseRequest
+	if err := json.NewDecoder(r.Body).Decode(&request); err != nil {
+		writeError(w, http.StatusBadRequest, err)
+		return
+	}
+	result, err := s.recovery.BrowseFiles(r.Context(), request)
+	if err != nil {
+		writeError(w, http.StatusBadRequest, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, result)
+}
+
 // handlePreviewRecovery 按本地目录结构返回精确 torrent 候选。
 func (s *Server) handlePreviewRecovery(w http.ResponseWriter, r *http.Request) {
 	var request core.RecoveryPreviewRequest

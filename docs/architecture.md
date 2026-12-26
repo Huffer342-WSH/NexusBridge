@@ -212,7 +212,11 @@ flowchart LR
 | `desktop/main.go` | Wails 窗口、托盘和单实例入口。 |
 | `internal/desktop/runtime.go`、`internal/desktop/assets.go` | 桌面端共享 core/server 生命周期与前端 History 路由回退。 |
 | `internal/server/server.go` | HTTP 服务组装和路由。 |
-| `internal/server/handlers_*.go` | 按 session、torrent、media_libraries、series、logs、qb、recovery、settings 分组的 HTTP 适配。 |
+| `internal/server/handlers_sites.go`、`internal/server/handlers_torrents.go` | 站点配置与扫描、种子列表与下载。 |
+| `internal/server/handlers_videos.go`、`internal/server/handlers_playback.go` | 全部视频、播放清单、源文件与兼容音频、缩略图和字幕。 |
+| `internal/server/handlers_qb.go`、`internal/server/handlers_recovery.go` | qB 任务及文件操作、封面、文件浏览与恢复。 |
+| `internal/server/handlers_media_libraries.go`、`internal/server/handlers_series.go` | 媒体库和剧集。 |
+| `internal/server/handlers_session.go`、`internal/server/handlers_logs.go`、`internal/server/handlers_settings.go` | 会话与健康检查、日志和全局设置。 |
 | `internal/server/http_helpers.go` | JSON 响应、查询参数和静态 WebUI 服务。 |
 | `internal/runtimeconfig/` | 数据目录、配置文件、内置站点和构建模式。 |
 

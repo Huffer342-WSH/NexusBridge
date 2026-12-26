@@ -2,7 +2,6 @@ package server
 
 import (
 	"context"
-	"encoding/json"
 	"io/fs"
 	"net/http"
 	"time"
@@ -182,21 +181,6 @@ func (s *Server) Handler() http.Handler {
 	}
 
 	return r
-}
-
-// handleBrowseFiles 返回文件管理器目录内容和 qB 归属。
-func (s *Server) handleBrowseFiles(w http.ResponseWriter, r *http.Request) {
-	var request core.FileBrowseRequest
-	if err := json.NewDecoder(r.Body).Decode(&request); err != nil {
-		writeError(w, http.StatusBadRequest, err)
-		return
-	}
-	result, err := s.recovery.BrowseFiles(r.Context(), request)
-	if err != nil {
-		writeError(w, http.StatusBadRequest, err)
-		return
-	}
-	writeJSON(w, http.StatusOK, result)
 }
 
 // ListenAndServe 运行 HTTP 服务并在上下文取消时优雅关闭。

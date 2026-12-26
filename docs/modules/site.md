@@ -15,6 +15,7 @@ SQLite 凭据 -> requestpolicy -> fetcher -> parser -> core -> SQLite
 
 | 模块 | 作用 |
 | --- | --- |
+| `internal/server/handlers_sites.go` | 站点列表、筛选选项、凭据、签到、定时计划和抓取任务的 HTTP 接口。 |
 | `internal/parser` | 加载站点定义，解析搜索表单、种子列表和详情页。 |
 | `internal/requestpolicy` | 按目标域名决定允许发送的 Cookie 名称。 |
 | `internal/fetcher` | 构造请求、处理重定向并返回响应正文。 |

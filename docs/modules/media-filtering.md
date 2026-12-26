@@ -172,7 +172,7 @@ qB 筛选按钮带固定 `qB` 标识和当前摘要。弹层使用树状复选�
 | 分页请求、分类快照与重载 | `webui/src/App.vue` |
 | qB 轮询生命周期 | `webui/src/composables/useQBStatusPolling.ts` |
 | 前端 API 与类型 | `webui/src/api.ts`、`webui/src/types.ts` |
-| 站点字段选项 | `internal/core/site_catalog.go`、`internal/server/handlers_session.go` |
+| 站点字段选项 | `internal/core/site_catalog.go`、`internal/server/handlers_sites.go` |
 | HTTP 参数校验 | `internal/server/handlers_torrents.go` |
 | core 分页与置顶合并 | `internal/core/torrent_catalog.go`、`internal/core/models_torrent.go` |
 | 派生索引查询 | `internal/storage/torrent_search.go`、`internal/storage/torrents.go` |

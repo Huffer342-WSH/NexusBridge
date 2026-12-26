@@ -96,6 +96,6 @@ WebUI 使用 `artplayer-plugin-jassub` 和 JASSUB/libass 渲染 ASS/SSA。Worker
 | MKV 轨道发现和字幕接口 | `internal/core/playback_subtitles.go` |
 | 外挂字幕关联 | `internal/core/playback_external_subtitles.go`、`internal/storage/playback_subtitles.go` |
 | 字幕产物、缓存与格式转换 | `internal/core/subtitleartifact/` |
-| HTTP 路由与响应 | `internal/server/server.go`、`internal/server/handlers_torrents.go` |
+| HTTP 路由与响应 | `internal/server/server.go`、`internal/server/handlers_playback.go` |
 | 播放页字幕管理 | `webui/src/views/playback/PlaybackView.vue` |
 | Artplayer/JASSUB 渲染 | `webui/src/components/player/ArtplayerVideo.vue` |

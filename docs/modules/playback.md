@@ -59,5 +59,5 @@
 | MKV 兼容音频 | `internal/core/playback_audio.go`、`webui/src/components/player/compatAudio.ts` |
 | 视频缩略图与 FFmpeg 缓存 | `internal/core/video_thumbnails.go`、`internal/core/videothumbnail/service.go` |
 | 字幕（MKV / 外挂） | `internal/core/playback_subtitles.go`、`playback_external_subtitles.go`、`subtitleartifact/service.go` |
-| HTTP 路由与响应 | `internal/server/server.go`、`internal/server/handlers_torrents.go` |
+| HTTP 路由与响应 | `internal/server/server.go`、`internal/server/handlers_playback.go` |
 | WebUI 播放与缩略图 | `webui/src/views/playback/PlaybackView.vue`、`MediaThumbnail.vue`、`components/player/`、`config/mediaPlayer.ts` |
