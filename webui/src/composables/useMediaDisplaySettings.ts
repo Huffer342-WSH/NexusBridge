@@ -1,6 +1,6 @@
 /** 媒体展示设置模块负责读取、约束并持久化页面快捷偏好。 */
 
-import { computed, ref, watch } from 'vue';
+import { computed, onBeforeUnmount, ref, watch } from 'vue';
 
 export type MediaLayout = 'card' | 'list';
 export type MediaTitleMode = 'full' | 'truncate' | 'scroll';
@@ -8,6 +8,7 @@ export type MediaTitleMode = 'full' | 'truncate' | 'scroll';
 export interface MediaDisplaySettings {
   layout: MediaLayout;
   cardMinWidth: number;
+  mobileColumns: 1 | 2;
   titleMode: MediaTitleMode;
   titleLines: number;
 }
@@ -35,6 +36,7 @@ function normalizeSettings(value?: Partial<MediaDisplaySettings>): MediaDisplayS
   const titleLineLimits = MEDIA_DISPLAY_LIMITS.titleLines;
   return {
     layout: value?.layout === 'list' ? 'list' : 'card',
+    mobileColumns: value?.mobileColumns === 2 ? 2 : 1,
     cardMinWidth:
       Number.isFinite(cardMinWidth) && cardMinWidth >= cardWidthLimits.min && cardMinWidth <= cardWidthLimits.max
         ? cardMinWidth
@@ -60,6 +62,13 @@ function loadSettings() {
 /** 提供媒体展示设置、布局类名和 CSS 变量。 */
 export function useMediaDisplaySettings() {
   const settings = ref<MediaDisplaySettings>(loadSettings());
+  const narrowScreen = window.matchMedia('(max-width: 720px)');
+  const mobile = ref(narrowScreen.matches);
+  function updateScreen() {
+    mobile.value = narrowScreen.matches;
+  }
+  narrowScreen.addEventListener('change', updateScreen);
+  onBeforeUnmount(() => narrowScreen.removeEventListener('change', updateScreen));
 
   watch(
     settings,
@@ -76,8 +85,9 @@ export function useMediaDisplaySettings() {
   const layoutClass = computed(() => `media-layout-${settings.value.layout}`);
   const layoutStyle = computed(() => ({
     '--media-card-min-width': `${settings.value.cardMinWidth}px`,
+    '--media-columns': String(settings.value.mobileColumns),
     '--media-title-lines': String(settings.value.titleLines),
   }));
 
-  return { settings, layoutClass, layoutStyle };
+  return { settings, layoutClass, layoutStyle, mobile };
 }

@@ -5,7 +5,7 @@ import { NButton, NButtonGroup, NIcon, NPopover, NSelect, NSlider } from 'naive-
 import { MEDIA_DISPLAY_LIMITS } from '../composables/useMediaDisplaySettings';
 import type { MediaDisplaySettings, MediaLayout, MediaTitleMode } from '../composables/useMediaDisplaySettings';
 
-const props = defineProps<{ modelValue: MediaDisplaySettings }>();
+const props = defineProps<{ modelValue: MediaDisplaySettings; mobile: boolean }>();
 const emit = defineEmits<{ 'update:modelValue': [value: MediaDisplaySettings] }>();
 
 const titleModeOptions = [
@@ -32,7 +32,7 @@ function updateTitleMode(value: MediaTitleMode) {
 
 <template>
   <div class="media-quick-settings">
-    <NPopover trigger="click" placement="top-end" :width="320">
+    <NPopover trigger="click" placement="top-end" style="width: min(320px, calc(100vw - 40px))">
       <template #trigger>
         <NButton type="primary" circle size="large" aria-label="打开媒体快捷设置" class="media-settings-trigger">
           <template #icon><NIcon :component="SlidersHorizontal" /></template>
@@ -51,7 +51,21 @@ function updateTitleMode(value: MediaTitleMode) {
           </NButtonGroup>
         </div>
         <template v-if="modelValue.layout === 'card'">
-          <label>
+          <div v-if="mobile">
+            <strong>卡片大小</strong>
+            <NButtonGroup class="media-layout-buttons">
+              <NButton
+                v-for="columns in [1, 2] as const"
+                :key="columns"
+                :type="modelValue.mobileColumns === columns ? 'primary' : 'default'"
+                :aria-pressed="modelValue.mobileColumns === columns"
+                @click="updateSetting('mobileColumns', columns)"
+              >
+                {{ columns === 1 ? '大卡片 · 单列' : '小卡片 · 双列' }}
+              </NButton>
+            </NButtonGroup>
+          </div>
+          <label v-else>
             <span>卡片最小宽度 {{ modelValue.cardMinWidth }}px</span>
             <NSlider
               :value="modelValue.cardMinWidth"

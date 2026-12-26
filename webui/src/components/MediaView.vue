@@ -79,8 +79,9 @@ const deletingHash = ref('');
 const deleteError = ref('');
 const deleteNotice = ref('');
 let searchTimer: ReturnType<typeof setTimeout> | undefined;
-const { settings: displaySettings, layoutClass, layoutStyle } = useMediaDisplaySettings();
+const { settings: displaySettings, layoutClass, layoutStyle, mobile } = useMediaDisplaySettings();
 const pageSizes = new Set([20, 50, 100]);
+const pageSizeOptions = Array.from(pageSizes, (value) => ({ label: `${value} 条/页`, value }));
 let applyingRoute = false;
 let mediaFilterRequestVersion = 0;
 type QBFilterValue = 'all' | 'absent' | 'present' | 'incomplete' | 'complete';
@@ -538,7 +539,7 @@ async function deleteQBTask(deleteFiles: boolean) {
 </script>
 
 <template>
-  <section class="view-stack">
+  <section class="view-stack media-view">
     <div class="media-toolbar">
       <div class="media-filters" role="search" aria-label="站点搜索与筛选">
         <NInput class="media-search" v-model:value="query" clearable placeholder="搜索标题、分类或站点">
@@ -827,6 +828,7 @@ async function deleteQBTask(deleteFiles: boolean) {
             </template>
             <template v-if="torrent.qb_status?.added" #actions>
               <QBDeleteButton
+                :compact="mobile && (displaySettings.layout === 'list' || displaySettings.mobileColumns === 2)"
                 :file-count="summaries[torrent.qb_status.hash ?? '']?.count"
                 :loading="Boolean(deletingHash)"
                 :error="deleteTarget === torrent ? deleteError : undefined"
@@ -842,17 +844,19 @@ async function deleteQBTask(deleteFiles: boolean) {
       <NEmpty :description="loading ? 'Loading media...' : 'No cached torrents matched'" />
     </NCard>
 
-    <NCard :bordered="false">
+    <div class="media-pagination">
       <NPagination
         v-model:page="page"
         v-model:page-size="pageSize"
         :item-count="total"
-        :page-sizes="[20, 50, 100]"
-        show-size-picker
+        :simple="mobile"
+        :page-sizes="pageSizeOptions"
+        :show-size-picker="!mobile"
       />
-    </NCard>
+      <NSelect v-if="mobile" v-model:value="pageSize" :options="pageSizeOptions" aria-label="每页条数" />
+    </div>
 
-    <MediaQuickSettings v-model="displaySettings" />
+    <MediaQuickSettings v-model="displaySettings" :mobile="mobile" />
     <QBFileManager
       v-if="managerHash"
       :key="managerHash"

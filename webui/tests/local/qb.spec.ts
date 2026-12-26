@@ -28,6 +28,29 @@ test('站点工具栏在宽屏和窄屏均能完整显示，搜索可清空', as
   await expect(page.locator('.media-item')).toHaveCount(1);
 });
 
+test('手机站点页不横向溢出，双列选择在刷新和切换屏宽后保留', async ({ page }) => {
+  await page.setViewportSize({ width: 320, height: 800 });
+  await page.goto('/media');
+  const card = page.locator('.media-item').first();
+  const settings = page.getByRole('button', { name: '打开媒体快捷设置' });
+  await expect(card).toBeVisible();
+  const singleWidth = await card.evaluate((el) => el.clientWidth);
+  await settings.click();
+  await page.getByRole('button', { name: '小卡片 · 双列' }).click();
+  await expect.poll(() => card.evaluate((el) => el.clientWidth)).toBeLessThanOrEqual(singleWidth / 2);
+  await page.reload();
+  await expect(card).toBeVisible();
+  await expect(page.locator('.media-pagination input').first()).toBeVisible();
+  expect(await page.locator('.media-view').evaluate((el) => el.scrollWidth <= el.clientWidth)).toBe(true);
+  expect(await card.evaluate((el) => el.clientWidth)).toBeLessThanOrEqual(singleWidth / 2);
+  await page.setViewportSize({ width: 1280, height: 800 });
+  await settings.click();
+  await expect(page.getByText(/卡片最小宽度/)).toBeVisible();
+  await page.setViewportSize({ width: 320, height: 800 });
+  await page.getByRole('button', { name: '大卡片 · 单列' }).click();
+  await expect.poll(() => card.evaluate((el) => el.clientWidth)).toBe(singleWidth);
+});
+
 test('同排卡片撑高时标题和标签仍紧跟封面', async ({ page }) => {
   await page.goto('/media');
   const card = page.locator('.media-layout-card .media-item').first();
