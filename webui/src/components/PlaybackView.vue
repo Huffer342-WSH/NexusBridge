@@ -31,6 +31,26 @@ const updating = ref(false);
 const error = ref('');
 const otherError = ref('');
 const playback = ref<PlaybackContext | null>(null);
+const titleElement = ref<HTMLElement>();
+const titleExpanded = ref(false);
+const titleClipped = ref(false);
+
+// 实际排版超过两行才显示展开入口，切换播放内容时恢复折叠。
+watch(
+  [titleElement, () => playback.value?.title],
+  ([element], _, onCleanup) => {
+    titleExpanded.value = false;
+    titleClipped.value = false;
+    if (!element) return;
+    const observer = new ResizeObserver(() => {
+      if (!titleExpanded.value) titleClipped.value = element.scrollHeight > element.clientHeight + 1;
+    });
+    observer.observe(element);
+    onCleanup(() => observer.disconnect());
+  },
+  { flush: 'post' },
+);
+
 const otherTorrents = ref<PlaybackTorrent[]>([]);
 const selectedIndex = ref<number | null>(null);
 const playerError = ref('');
@@ -640,8 +660,8 @@ onBeforeUnmount(() => {
 
           <NCard :bordered="false" class="playback-description">
             <div class="playback-title-row">
-              <div>
-                <h1>{{ playback.title }}</h1>
+              <h1 ref="titleElement" :class="{ 'is-clamped': !titleExpanded }">{{ playback.title }}</h1>
+              <div class="playback-meta">
                 <p class="muted">
                   <template v-if="playback.torrent">
                     {{ playback.torrent.site_id }}
@@ -652,45 +672,51 @@ onBeforeUnmount(() => {
                   <template v-else-if="playback.source === 'qb'">qB 任务 · {{ playback.qb_hash }}</template>
                   <template v-else>本机文件</template>
                 </p>
-              </div>
-              <NSpace class="playback-title-actions">
+                <NTag size="small" v-if="playback.torrent?.category" type="info">{{ playback.torrent.category }}</NTag>
+                <NTag size="small" v-if="playback.qb_status">{{ playback.qb_status.state || 'qB 已关联' }}</NTag>
+                <NTag size="small" v-if="currentFile" :type="currentFile.complete ? 'success' : 'warning'">
+                  {{ mediaLabel(currentFile.media_type) }} · {{ formatByteSize(currentFile.size) }}
+                </NTag>
+                <NTag size="small" v-if="currentFile?.subtitles?.length" type="info">
+                  字幕 · {{ currentFile.subtitles.length }}
+                </NTag>
                 <NButton
-                  v-if="playback.torrent?.detail_url"
-                  tag="a"
-                  :href="playback.torrent.detail_url"
-                  target="_blank"
-                  rel="noopener noreferrer"
-                  secondary
+                  v-if="titleClipped"
+                  text
+                  type="primary"
+                  size="small"
+                  :aria-expanded="titleExpanded"
+                  @click="titleExpanded = !titleExpanded"
                 >
-                  <template #icon><NIcon :component="ExternalLink" /></template>
-                  查看来源
+                  {{ titleExpanded ? '收起标题' : '展开标题' }}
                 </NButton>
-                <NButton
-                  v-if="playback.qb_hash"
-                  secondary
-                  :disabled="fileBusy || deleteLoading"
-                  @click="filesOpen = true"
-                  >管理文件</NButton
-                >
-                <QBDeleteButton
-                  v-if="playback.qb_hash"
-                  :loading="deleteLoading || fileBusy || checking"
-                  :file-count="playback.qb_file_count"
-                  :current-file="(playback.qb_file_count ?? 0) > 1 && !!currentFile"
-                  @remove-file="currentFile && changeFile(currentFile, 'delete')"
-                  :error="deleteError"
-                  @confirm="deleteQBTask"
-                />
-              </NSpace>
+              </div>
             </div>
-            <div class="playback-meta">
-              <NTag v-if="playback.torrent?.category" type="info">{{ playback.torrent.category }}</NTag>
-              <NTag v-if="playback.qb_status">{{ playback.qb_status.state || 'qB 已关联' }}</NTag>
-              <NTag v-if="currentFile" :type="currentFile.complete ? 'success' : 'warning'">
-                {{ mediaLabel(currentFile.media_type) }} · {{ formatByteSize(currentFile.size) }}
-              </NTag>
-              <NTag v-if="currentFile?.subtitles?.length" type="info"> 字幕 · {{ currentFile.subtitles.length }} </NTag>
-            </div>
+            <NSpace v-if="playback.torrent?.detail_url || playback.qb_hash" size="small" align="center">
+              <NButton
+                v-if="playback.torrent?.detail_url"
+                tag="a"
+                :href="playback.torrent.detail_url"
+                target="_blank"
+                rel="noopener noreferrer"
+                secondary
+              >
+                <template #icon><NIcon :component="ExternalLink" /></template>
+                查看来源
+              </NButton>
+              <NButton v-if="playback.qb_hash" secondary :disabled="fileBusy || deleteLoading" @click="filesOpen = true"
+                >管理文件</NButton
+              >
+              <QBDeleteButton
+                v-if="playback.qb_hash"
+                :loading="deleteLoading || fileBusy || checking"
+                :file-count="playback.qb_file_count"
+                :current-file="(playback.qb_file_count ?? 0) > 1 && !!currentFile"
+                @remove-file="currentFile && changeFile(currentFile, 'delete')"
+                :error="deleteError"
+                @confirm="deleteQBTask"
+              />
+            </NSpace>
             <p v-if="currentFile" class="current-media-name">{{ currentFile.name }}</p>
             <div v-if="currentFile?.media_type === 'video'" class="external-subtitle-row">
               <div class="external-subtitle-copy">

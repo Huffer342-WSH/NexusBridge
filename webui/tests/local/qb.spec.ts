@@ -142,6 +142,21 @@ test('站点、全部视频和媒体库独立导航，库外 qB 视频可按文�
   const player = await newTab;
   await expect(player.getByRole('link', { name: '返回全部视频' })).toBeVisible();
   await expect(player.locator('video').first()).toBeAttached();
+  const title = player.locator('.playback-description h1');
+  await expect(title).toBeVisible();
+  await expect(player.getByRole('button', { name: '展开标题' })).toBeHidden();
+  // 用长文本和不同视口验证真实播放器的折叠与展开，不改动后端文件名。
+  await title.evaluate((el) => (el.textContent = '测试超长播放标题和换行 '.repeat(20)));
+  for (const width of [1040, 375]) {
+    await player.setViewportSize({ width, height: 800 });
+    await expect(player.getByRole('button', { name: '展开标题' })).toBeVisible();
+    expect(await title.evaluate((el) => el.clientHeight <= 2 * parseFloat(getComputedStyle(el).lineHeight) + 1)).toBe(
+      true,
+    );
+    await player.getByRole('button', { name: '展开标题' }).click();
+    expect(await title.evaluate((el) => el.scrollHeight <= el.clientHeight + 1)).toBe(true);
+    await player.getByRole('button', { name: '收起标题' }).click();
+  }
   await player.close();
   await page.getByText('全部来源', { exact: true }).click();
   await page.locator('.n-base-select-option').filter({ hasText: '无 qB 任务' }).click();
