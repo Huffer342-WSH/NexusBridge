@@ -208,7 +208,7 @@ paths:
         - name: trigger
           in: query
           required: false
-          description: 媒体页自动触发时传 homepage，其余请求可省略。
+          description: 站点页（/media）自动触发时传 homepage，其余请求可省略。
           schema:
             type: string
             enum: [manual, homepage]

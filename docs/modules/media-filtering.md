@@ -2,9 +2,9 @@
 
 媒体筛选由 WebUI、HTTP API、core 查询编排和派生索引共同完成。所有条件必须在分页前应用，确保 `total`、页码、置顶记录和普通记录使用相同语义。
 
-当前实现包含站点、站点分类、促销状态、关键词、置顶开关和 qB 状态。tag 筛选尚未实现。新增条件时应继续扩展统一查询模型，不在 `MediaView` 中过滤当前页。
+站点页支持站点、分类、分组标签、促销、关键词、置顶优先和 qB 状态筛选。新增条件时应继续扩展统一查询模型，不在 `MediaView` 中过滤当前页。
 
-站点页“获取最新”按当前站点范围手动提交增量扫描，仅包含已配置 Cookie 的站点。首页自动扫描每个站点在当前页面会话内只提交一次，手动扫描可重复执行。同站点已有任务时复用该任务，结束后按当前分页与筛选条件重读列表。
+站点页“获取最新”按当前选择提交增量扫描。单站点只扫描该站，选择“全部站点”时并发扫描已配置 Cookie 的站点。未配置 Cookie 的站点不会提交。首页自动扫描每个站点在当前页面会话内只提交一次，手动扫描可重复执行。同站点已有任务时复用该任务，结束后按当前分页与筛选条件重读列表。
 
 ## 全部视频
 
@@ -13,17 +13,17 @@
 - `/videos` 使用 `GET /api/videos`，将已配置媒体库的扫描缓存与 qB 中可访问、进度完整且大小匹配的视频按实际路径合并。包含媒体库目录之外的 qB 视频，多文件任务逐文件展示。同路径只出现一次，同名异路径分别保留。读取列表不扫描磁盘目录或触发站点抓取。
 - 按路径去重后的 qB 任务归属计数，先于搜索、筛选和分页。仅一个可用视频时只显示原封面。多视频时组合展示站点或任务图片和当前文件截图，鼠标悬停可放大截图，触屏保留组合。缺图时由另一张占满，均不可用时显示占位。
 - 按 `source` 筛选。`all` 表示全部，`qb` 表示有任务，`site` 表示任务哈希已关联站点，`qb_only` 表示只有 qB 任务，`local` 表示没有任务。qB 离线或部分清单不可用时，受影响的本机视频标为 `unknown`，避免误入无任务筛选。
-- `q` 匹配文件名、路径、库名、站点名、任务名和种子标题。默认按修改时间倒序，也可选名称、大小或修改时间升降序。去重和筛选在分页前完成。网页用 `page` 和 `page_size` 记录页码和每页数量，接口使用 `offset` 和 `limit`。
+- `q` 匹配文件名、路径、库名、站点 ID、任务名和种子标题。默认按修改时间倒序，也可选名称、大小或修改时间升降序。去重和筛选在分页前完成。网页用 `page` 和 `page_size` 记录页码和每页数量，接口使用 `offset` 和 `limit`。
 - qB 文件清单短期缓存在内存。任务路径或下载进度变化后重新获取。刷新按钮强制重读清单，目录扫描仍在媒体库执行。
 - 播放保留剧集上下文或传递 qB 哈希和文件名，普通文件按本机路径打开。播放器通过 `from=videos` 保留返回入口。
 
 ## 查询契约
 
-媒体页使用 `TorrentPageQuery` / `TorrentQuery` / `TorrentListQuery` 逐层传递查询条件：
+站点页（`/media`）使用 `TorrentPageQuery` / `TorrentQuery` / `TorrentListQuery` 逐层传递查询条件：
 
 ```mermaid
 flowchart LR
-    URL[媒体页 URL] --> MediaView[MediaView]
+    URL[站点页 URL] --> MediaView[MediaView]
     MediaView --> App[App.vue]
     App --> API[api.ts]
     API --> Handler[handlers_torrents.go]
@@ -71,7 +71,7 @@ qB 状态拆成稳定关联和实时运行态：
 
 ## 后端分页流程
 
-`core.ListTorrentPage` 先取得 progress 匹配键集合。只在开启“置顶优先”时单独处理置顶记录。关闭时，页面 URL 使用 `pinned=0`，请求传入 `include_pinned=false`。所有视频进入同一排序和分页流程，总数不变。
+`core.ListTorrentPage` 先取得 progress 匹配键集合。只在开启“置顶优先”时单独处理置顶记录。关闭时，页面 URL 使用 `pinned=0`，请求传入 `include_pinned=false`。所有种子进入同一排序和分页流程，总数不变。
 
 ```mermaid
 flowchart TD
@@ -102,7 +102,7 @@ flowchart TD
 
 ## WebUI 状态与交互
 
-媒体页 URL 使用与 API 对应的参数：
+站点页 URL 使用与 API 对应的参数：
 
 ```text
 /media?site=kamept&category=同人AV&site_checkbox=source:全身无码&promotion=pro_free&qb_task=present&qb_progress=incomplete
@@ -151,7 +151,7 @@ qB 筛选按钮带固定 `qB` 标识和当前摘要。弹层使用树状复选�
 
 ## 扩展新筛选项
 
-新增 tag 或标题/简介搜索时按以下顺序修改：
+扩展查询条件时依次检查以下入口。
 
 1. 在 `webui/src/types.ts`、core `TorrentQuery` 和 storage `TorrentListQuery` 增加独立字段。
 2. 在 `api.ts` 与 `handlers_torrents.go` 定义参数编码、枚举和组合校验。
@@ -169,6 +169,9 @@ qB 筛选按钮带固定 `qB` 标识和当前摘要。弹层使用树状复选�
 | 层 | 主要入口 |
 | --- | --- |
 | 站点查询与 qB 筛选 | `webui/src/views/media/MediaView.vue`、`webui/src/views/media/QBStatusFilter.vue` |
+| 全部视频与封面展示 | `webui/src/views/VideosView.vue`、`webui/src/components/MediaCover.vue` |
+| 视频查询与按路径合并 | `internal/server/handlers_videos.go`、`internal/core/videos.go` |
+| qB 文件清单缓存与封面回退 | `internal/core/qb_videos.go`、`internal/core/qb_cover.go`、`internal/server/handlers_qb.go` |
 | 分页请求、分类快照与重载 | `webui/src/App.vue` |
 | qB 轮询生命周期 | `webui/src/composables/useQBStatusPolling.ts` |
 | 前端 API 与类型 | `webui/src/api.ts`、`webui/src/types.ts` |

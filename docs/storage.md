@@ -187,9 +187,9 @@ peers、seeds、ratio、uploaded、downloaded
 
 Core 可以在内存模型中短暂持有这些字段并返回 API，但需要最新值时以 qB 响应为准。
 
-站点列表中的置顶等级同样只保存在内存：每次第一页抓取成功后替换该站点的置顶快照，用于媒体页排序和筛选。`torrents` 与 `torrent_search` 不保存 `sticky_level`，应用重启后需要下一次站点抓取才能恢复置顶展示。
+站点列表中的置顶等级同样只保存在内存：每次第一页抓取成功后替换该站点的置顶快照，用于站点页（`/media`）排序和筛选。`torrents` 与 `torrent_search` 不保存 `sticky_level`，应用重启后需要下一次站点抓取才能恢复置顶展示。
 
-媒体页的非分类 checkbox 分组使用 `torrent_search.tag_ids_json` 匹配站点标签；促销筛选使用 `promotion_class`，空值表示普通种子，非空值取站点列表图标的首个 class（例如 `pro_free`）。这些字段随主库记录重建；派生索引 schema 版本变化时直接删除并重建索引库，不迁移业务数据。
+站点页的非分类 checkbox 分组使用 `torrent_search.tag_ids_json` 匹配站点标签；促销筛选使用 `promotion_class`，空值表示普通种子，非空值取站点列表图标的首个 class（例如 `pro_free`）。这些字段随主库记录重建；派生索引 schema 版本变化时直接删除并重建索引库，不迁移业务数据。
 
 ## 6. SQLite 运行策略
 

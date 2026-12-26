@@ -28,7 +28,8 @@
 | 修改范围 | 推荐检查 |
 | --- | --- |
 | Go 业务逻辑 / 存储 / 解析 / API | 先跑定向 `go test ./tests -run ^TestName$ -count=1`，再跑 `python scripts/test.py go` |
-| WebUI / TypeScript | `pnpm --dir webui run build`；涉及界面交互或路由时运行 `python scripts/test.py web` |
+| WebUI 类型检查与生产构建 | `pnpm --dir webui run build` |
+| 页面交互或路由 | `python scripts/test.py web` 自动构建并运行真实后端、隔离双 qB 和 Playwright。需本机 qB、FFmpeg 和浏览器，见[测试说明](../testing.md#在工程根目录运行)。 |
 | qB 交互 / 文件管理 / 恢复 / 前后端全链路 | `python scripts/test.py qb`（自动执行前端构建 + 本地隔离双 qB + 真实后端 + 无模拟 API 浏览器测试） |
 | 跨模块大改动或发版前验证 | `python scripts/test.py all` |
 | 仅文档 | `python scripts/check_docs.py` 与 `git diff --check` |

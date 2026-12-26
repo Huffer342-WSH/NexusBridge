@@ -1,6 +1,6 @@
 # NexusBridge 一体化 Docker 镜像
 
-本镜像在一个容器内以 s6-overlay 运行三个服务：LinuxServer `qbittorrent-nox`、NexusBridge WebUI/CLI 与 `mihomo`（保留原有 `PUID`/`PGID` 和 `/config` 布局）。镜像同时预置 `ca-certificates`、`nano` 与动态链接 FFmpeg/FFprobe（供视频缩略图 CLI 调用）。
+本镜像在一个容器内以 s6-overlay 运行三个服务：LinuxServer `qbittorrent-nox`、NexusBridge WebUI/CLI 与 `mihomo`（保留原有 `PUID`/`PGID` 和 `/config` 布局）。镜像同时预置 `ca-certificates`、`nano` 与动态链接 FFmpeg/FFprobe（用途见[配置说明](../docs/config.md)）。
 
 ## 快速启动
 
