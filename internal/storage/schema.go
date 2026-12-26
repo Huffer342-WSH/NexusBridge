@@ -116,48 +116,6 @@ CREATE TABLE IF NOT EXISTS torrent_files (
 	PRIMARY KEY (site_id, torrent_id)
 );
 
-CREATE TABLE IF NOT EXISTS rules (
-	name TEXT PRIMARY KEY COLLATE NOCASE,
-	site_ids_json TEXT NOT NULL DEFAULT '[]',
-	site_categories_json TEXT NOT NULL DEFAULT '[]',
-	site_tags_json TEXT NOT NULL DEFAULT '[]',
-	subtitle_tags_json TEXT NOT NULL DEFAULT '[]',
-	title_expression TEXT NOT NULL DEFAULT '',
-	promotions_json TEXT NOT NULL DEFAULT '[]',
-	min_size INTEGER NOT NULL DEFAULT 0,
-	max_size INTEGER NOT NULL DEFAULT 0,
-	min_seeders INTEGER NOT NULL DEFAULT 0,
-	max_seeders INTEGER NOT NULL DEFAULT 0,
-	min_leechers INTEGER NOT NULL DEFAULT 0,
-	max_leechers INTEGER NOT NULL DEFAULT 0,
-	min_snatches INTEGER NOT NULL DEFAULT 0,
-	max_snatches INTEGER NOT NULL DEFAULT 0,
-	published_within_minutes INTEGER NOT NULL DEFAULT 0,
-	sort_by TEXT NOT NULL DEFAULT 'source_order',
-	sort_direction TEXT NOT NULL DEFAULT 'asc',
-	action TEXT NOT NULL DEFAULT 'download',
-	created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
-	updated_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
-);
-
-CREATE TABLE IF NOT EXISTS subscriptions (
-	id TEXT PRIMARY KEY,
-	name TEXT NOT NULL,
-	rule_name TEXT NOT NULL COLLATE NOCASE,
-	enabled INTEGER NOT NULL DEFAULT 0,
-	site_ids_json TEXT NOT NULL DEFAULT '[]',
-	priority INTEGER NOT NULL DEFAULT 0,
-	qb_category TEXT NOT NULL DEFAULT '',
-	save_path_template TEXT NOT NULL DEFAULT '',
-	qb_tags_json TEXT NOT NULL DEFAULT '[]',
-	filename_template TEXT NOT NULL DEFAULT '',
-	paused INTEGER NOT NULL DEFAULT 0,
-	max_concurrent INTEGER NOT NULL DEFAULT 0,
-	daily_limit INTEGER NOT NULL DEFAULT 0,
-	created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
-	updated_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
-);
-
 CREATE TABLE IF NOT EXISTS site_schedules (
 	site_id TEXT PRIMARY KEY,
 	enabled INTEGER NOT NULL DEFAULT 0,
@@ -193,55 +151,9 @@ CREATE TABLE IF NOT EXISTS site_fetch_jobs (
 	fetched_count INTEGER NOT NULL DEFAULT 0,
 	inserted_count INTEGER NOT NULL DEFAULT 0,
 	changed_count INTEGER NOT NULL DEFAULT 0,
-	matched_count INTEGER NOT NULL DEFAULT 0,
-	sent_count INTEGER NOT NULL DEFAULT 0,
 	files_saved INTEGER NOT NULL DEFAULT 0,
 	files_failed INTEGER NOT NULL DEFAULT 0,
 	stop_reason TEXT NOT NULL DEFAULT '',
-	error TEXT NOT NULL DEFAULT '',
-	started_at TEXT NOT NULL DEFAULT '',
-	finished_at TEXT NOT NULL DEFAULT '',
-	created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
-	updated_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
-);
-
-CREATE TABLE IF NOT EXISTS subscription_candidates (
-	site_id TEXT NOT NULL,
-	torrent_id TEXT NOT NULL,
-	subscription_id TEXT NOT NULL,
-	rule_name TEXT NOT NULL COLLATE NOCASE,
-	source_order INTEGER NOT NULL DEFAULT 0,
-	status TEXT NOT NULL DEFAULT 'unread',
-	reason_code TEXT NOT NULL DEFAULT '',
-	error TEXT NOT NULL DEFAULT '',
-	created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
-	updated_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
-	processed_at TEXT NOT NULL DEFAULT '',
-	PRIMARY KEY (site_id, torrent_id)
-);
-
-CREATE TABLE IF NOT EXISTS subscription_ingest_queue (
-	site_id TEXT NOT NULL,
-	torrent_id TEXT NOT NULL,
-	source_order INTEGER NOT NULL DEFAULT 0,
-	created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
-	PRIMARY KEY (site_id, torrent_id)
-);
-
-CREATE TABLE IF NOT EXISTS subscription_runs (
-	id TEXT PRIMARY KEY,
-	subscription_id TEXT NOT NULL DEFAULT '',
-	site_id TEXT NOT NULL DEFAULT '',
-	trigger TEXT NOT NULL,
-	status TEXT NOT NULL,
-	fetched_count INTEGER NOT NULL DEFAULT 0,
-	inserted_count INTEGER NOT NULL DEFAULT 0,
-	matched_count INTEGER NOT NULL DEFAULT 0,
-	attempted_count INTEGER NOT NULL DEFAULT 0,
-	sent_count INTEGER NOT NULL DEFAULT 0,
-	exists_count INTEGER NOT NULL DEFAULT 0,
-	failed_count INTEGER NOT NULL DEFAULT 0,
-	skipped_count INTEGER NOT NULL DEFAULT 0,
 	error TEXT NOT NULL DEFAULT '',
 	started_at TEXT NOT NULL DEFAULT '',
 	finished_at TEXT NOT NULL DEFAULT '',
@@ -268,50 +180,6 @@ CREATE TABLE IF NOT EXISTS qb_cache_state (
 	kind TEXT PRIMARY KEY,
 	last_error TEXT NOT NULL DEFAULT '',
 	synced_at TEXT NOT NULL DEFAULT '',
-	updated_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
-);
-
-CREATE TABLE IF NOT EXISTS download_tasks (
-	id TEXT PRIMARY KEY,
-	site_id TEXT NOT NULL,
-	torrent_id TEXT NOT NULL,
-	rule_name TEXT NOT NULL COLLATE NOCASE,
-	subscription_id TEXT NOT NULL DEFAULT '',
-	trigger TEXT NOT NULL DEFAULT '',
-	status TEXT NOT NULL,
-	torrent_title TEXT NOT NULL,
-	download_url TEXT NOT NULL,
-	qb_hash TEXT NOT NULL DEFAULT '',
-	error TEXT NOT NULL DEFAULT '',
-	content_path TEXT NOT NULL DEFAULT '',
-	plan_category TEXT NOT NULL DEFAULT '',
-	plan_save_path TEXT NOT NULL DEFAULT '',
-	plan_tags_json TEXT NOT NULL DEFAULT '[]',
-	plan_rename TEXT NOT NULL DEFAULT '',
-	plan_paused INTEGER NOT NULL DEFAULT 0,
-	reason_code TEXT NOT NULL DEFAULT '',
-	attempt_count INTEGER NOT NULL DEFAULT 0,
-	retry_count INTEGER NOT NULL DEFAULT 0,
-	last_attempt_at TEXT NOT NULL DEFAULT '',
-	sent_at TEXT NOT NULL DEFAULT '',
-	created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
-	updated_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
-	UNIQUE (site_id, torrent_id, rule_name)
-);
-
-CREATE TABLE IF NOT EXISTS organize_tasks (
-	id TEXT PRIMARY KEY,
-	download_task_id TEXT NOT NULL UNIQUE,
-	status TEXT NOT NULL,
-	title TEXT NOT NULL,
-	source_path TEXT NOT NULL,
-	relative_dir TEXT NOT NULL DEFAULT '',
-	filename TEXT NOT NULL DEFAULT '',
-	target_path TEXT NOT NULL DEFAULT '',
-	llm_response TEXT NOT NULL DEFAULT '',
-	confidence REAL NOT NULL DEFAULT 0,
-	error TEXT NOT NULL DEFAULT '',
-	created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
 	updated_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
 );
 
@@ -365,8 +233,6 @@ CREATE TABLE IF NOT EXISTS playback_external_subtitles (
 	updated_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
 );
 
-CREATE INDEX IF NOT EXISTS idx_download_tasks_site_torrent ON download_tasks (site_id, torrent_id);
-CREATE INDEX IF NOT EXISTS idx_download_tasks_qb_hash ON download_tasks (qb_hash);
 CREATE INDEX IF NOT EXISTS idx_torrent_files_info_hash_v1 ON torrent_files (info_hash_v1 COLLATE NOCASE);
 `)
 	if err != nil {
@@ -385,27 +251,13 @@ CREATE INDEX IF NOT EXISTS idx_torrent_files_info_hash_v1 ON torrent_files (info
 CREATE INDEX IF NOT EXISTS idx_torrents_site_source_order ON torrents (site_id, source_order, torrent_id);
 CREATE INDEX IF NOT EXISTS idx_torrents_published ON torrents (published_at DESC, site_id, torrent_id);
 CREATE INDEX IF NOT EXISTS idx_torrents_site_published ON torrents (site_id, published_at DESC, torrent_id);
-CREATE INDEX IF NOT EXISTS idx_subscriptions_enabled_priority ON subscriptions (enabled, priority DESC, id);
 CREATE INDEX IF NOT EXISTS idx_site_schedules_due ON site_schedules (enabled, next_run_at);
 CREATE INDEX IF NOT EXISTS idx_site_attendance_due ON site_attendance_schedules (enabled, next_run_at);
 CREATE INDEX IF NOT EXISTS idx_site_fetch_jobs_site_created ON site_fetch_jobs (site_id, created_at DESC);
 CREATE INDEX IF NOT EXISTS idx_site_fetch_jobs_status ON site_fetch_jobs (status, updated_at);
-CREATE INDEX IF NOT EXISTS idx_subscription_candidates_status ON subscription_candidates (subscription_id, status, source_order, site_id, torrent_id);
-CREATE INDEX IF NOT EXISTS idx_subscription_ingest_site_order ON subscription_ingest_queue (site_id, source_order, torrent_id);
-CREATE INDEX IF NOT EXISTS idx_subscription_runs_subscription ON subscription_runs (subscription_id, created_at DESC);
-CREATE INDEX IF NOT EXISTS idx_download_tasks_subscription_status ON download_tasks (subscription_id, status, sent_at);
 CREATE INDEX IF NOT EXISTS idx_series_directories_order ON series_directories (series_id, source_order, path);
 CREATE INDEX IF NOT EXISTS idx_series_videos_directory ON series_videos (series_id, directory_path, relative_path);
 CREATE INDEX IF NOT EXISTS idx_series_parent ON series (parent_id, name COLLATE NOCASE, id);
-CREATE TRIGGER IF NOT EXISTS prevent_duplicate_download_task_rule
-BEFORE INSERT ON download_tasks
-WHEN EXISTS (
-	SELECT 1 FROM download_tasks
-	WHERE site_id = NEW.site_id AND torrent_id = NEW.torrent_id AND rule_name = NEW.rule_name
-)
-BEGIN
-	SELECT RAISE(IGNORE);
-END;
 PRAGMA optimize = 0x10002;
 `)
 	if err != nil {

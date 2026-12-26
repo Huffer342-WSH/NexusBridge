@@ -22,15 +22,10 @@ type Server struct {
 	mediaLibraries core.MediaLibraryService
 	series         core.SeriesService
 	fetcher        core.FetchService
-	rules          core.RuleService
-	subscriptions  core.SubscriptionService
+	qb             core.QBService
 	qbCatalog      core.QBCatalogService
 	recovery       core.RecoveryService
-	batch          core.BatchDownloadService
-	downloads      core.DownloadTaskService
-	organizer      core.OrganizeTaskService
 	settings       settingsService
-	actions        torrentActionService
 	static         string
 	staticFS       fs.FS
 }
@@ -38,8 +33,6 @@ type Server struct {
 type settingsService interface {
 	GetQBittorrentConfig(ctx context.Context) config.QBittorrentConfig
 	SaveQBittorrentConfig(ctx context.Context, cfg config.QBittorrentConfig) (config.QBittorrentConfig, error)
-	GetLLMConfig(ctx context.Context) config.LLMConfig
-	SaveLLMConfig(ctx context.Context, cfg config.LLMConfig) (config.LLMConfig, error)
 	GetNetworkConfig(ctx context.Context) config.NetworkConfig
 	SaveNetworkConfig(ctx context.Context, cfg config.NetworkConfig) (config.NetworkConfig, error)
 	GetMihomoSettings(ctx context.Context, configDir string) (mihomo.Settings, error)
@@ -47,71 +40,31 @@ type settingsService interface {
 	AddMihomoProvider(ctx context.Context, request mihomo.AddProviderRequest) (mihomo.Settings, error)
 }
 
-type torrentActionService interface {
-	PreviewTorrentDownload(ctx context.Context, request core.ManualDownloadRequest) (core.DownloadPreview, error)
-	SendTorrentDownload(ctx context.Context, request core.ManualDownloadRequest) (core.DownloadTask, error)
-}
-
-// New 创建使用本地 WebUI 目录的 HTTP 服务。
-func New(cfg config.Config, app interface {
+type application interface {
 	core.SiteService
 	core.TorrentService
 	core.PlaybackService
 	core.MediaLibraryService
 	core.SeriesService
 	core.FetchService
-	core.RuleService
-	core.SubscriptionService
+	core.QBService
 	core.QBCatalogService
 	core.RecoveryService
-	core.BatchDownloadService
-	core.DownloadTaskService
-	core.OrganizeTaskService
 	settingsService
-	torrentActionService
-}, staticDir string) *Server {
+}
+
+// New 创建使用本地 WebUI 目录的 HTTP 服务。
+func New(cfg config.Config, app application, staticDir string) *Server {
 	return newServer(cfg, app, staticDir, nil)
 }
 
 // NewWithAssets 创建使用嵌入 WebUI 文件系统的 HTTP 服务。
-func NewWithAssets(cfg config.Config, app interface {
-	core.SiteService
-	core.TorrentService
-	core.PlaybackService
-	core.MediaLibraryService
-	core.SeriesService
-	core.FetchService
-	core.RuleService
-	core.SubscriptionService
-	core.QBCatalogService
-	core.RecoveryService
-	core.BatchDownloadService
-	core.DownloadTaskService
-	core.OrganizeTaskService
-	settingsService
-	torrentActionService
-}, assets fs.FS) *Server {
+func NewWithAssets(cfg config.Config, app application, assets fs.FS) *Server {
 	return newServer(cfg, app, "", assets)
 }
 
 // newServer 组装共享业务服务与可选静态资源来源。
-func newServer(cfg config.Config, app interface {
-	core.SiteService
-	core.TorrentService
-	core.PlaybackService
-	core.MediaLibraryService
-	core.SeriesService
-	core.FetchService
-	core.RuleService
-	core.SubscriptionService
-	core.QBCatalogService
-	core.RecoveryService
-	core.BatchDownloadService
-	core.DownloadTaskService
-	core.OrganizeTaskService
-	settingsService
-	torrentActionService
-}, staticDir string, assets fs.FS) *Server {
+func newServer(cfg config.Config, app application, staticDir string, assets fs.FS) *Server {
 	return &Server{
 		cfg:            cfg,
 		sites:          app,
@@ -120,15 +73,10 @@ func newServer(cfg config.Config, app interface {
 		mediaLibraries: app,
 		series:         app,
 		fetcher:        app,
-		rules:          app,
-		subscriptions:  app,
+		qb:             app,
 		qbCatalog:      app,
 		recovery:       app,
-		batch:          app,
-		downloads:      app,
-		organizer:      app,
 		settings:       app,
-		actions:        app,
 		static:         staticDir,
 		staticFS:       assets,
 	}
@@ -148,7 +96,6 @@ func (s *Server) Handler() http.Handler {
 	r.Post("/api/sites/{site_id}/credential", s.handleSaveSiteCredential)
 	r.Get("/api/sites/{site_id}/attendance", s.handleGetSiteAttendance)
 	r.Post("/api/sites/{site_id}/attendance", s.handleSaveSiteAttendance)
-	r.Get("/api/sites/{site_id}/filter-options", s.handleRuleFilterOptions)
 	r.Get("/api/torrents", s.handleTorrents)
 	r.Get("/api/torrents/{site_id}/{torrent_id}/cover", s.handleTorrentCover)
 	r.Get("/api/torrents/{site_id}/{torrent_id}/playback", s.handleTorrentPlayback)
@@ -196,23 +143,10 @@ func (s *Server) Handler() http.Handler {
 	r.Get("/api/site-fetch-jobs", s.handleSiteFetchJobs)
 	r.Post("/api/torrents/{site_id}/{torrent_id}/download/preview", s.handlePreviewTorrentDownload)
 	r.Post("/api/torrents/{site_id}/{torrent_id}/download", s.handleSendTorrentDownload)
-	r.Get("/api/rules", s.handleRules)
-	r.Post("/api/rules", s.handleSaveRule)
-	r.Put("/api/rules/{rule_name}", s.handleRenameRule)
-	r.Delete("/api/rules/{rule_name}", s.handleDeleteRule)
-	r.Post("/api/rules/preview", s.handlePreviewRule)
-	r.Get("/api/subscriptions", s.handleSubscriptions)
-	r.Post("/api/subscriptions", s.handleSaveSubscription)
-	r.Delete("/api/subscriptions/{subscription_id}", s.handleDeleteSubscription)
-	r.Post("/api/subscriptions/{subscription_id}/preview", s.handlePreviewSubscription)
-	r.Get("/api/subscriptions/{subscription_id}/candidates", s.handleSubscriptionCandidates)
-	r.Get("/api/subscription-runs", s.handleSubscriptionRuns)
 	r.Get("/api/sites/{site_id}/schedule", s.handleGetSiteSchedule)
 	r.Post("/api/sites/{site_id}/schedule", s.handleSaveSiteSchedule)
 	r.Get("/api/settings/qbittorrent", s.handleGetQBittorrent)
 	r.Post("/api/settings/qbittorrent", s.handleSaveQBittorrent)
-	r.Get("/api/settings/llm", s.handleGetLLM)
-	r.Post("/api/settings/llm", s.handleSaveLLM)
 	r.Get("/api/settings/network", s.handleGetNetwork)
 	r.Post("/api/settings/network", s.handleSaveNetwork)
 	r.Get("/api/settings/fetch", s.handleGetFetchSettings)
@@ -234,13 +168,10 @@ func (s *Server) Handler() http.Handler {
 	r.Post("/api/qb/recovery/batch", s.handleRecoverFolders)
 	r.Get("/api/qb/recovery/index", s.handleTorrentSizeIndexStatus)
 	r.Post("/api/qb/recovery/index/rebuild", s.handleRebuildTorrentSizeIndex)
-	r.Get("/api/download-tasks", s.handleDownloadTasks)
-	r.Post("/api/download-tasks/{task_id}/retry", s.handleRetryDownloadTask)
-	r.Post("/api/downloads/batch/preview", s.handlePreviewBatchDownload)
-	r.Post("/api/downloads/batch", s.handleExecuteBatchDownload)
-	r.Get("/api/organize-tasks", s.handleOrganizeTasks)
-	r.Post("/api/organize/pending", s.handleOrganizePending)
-	r.Get("/rss/{feed_id}", s.handleRSSPlaceholder)
+
+	// 仅页面路径回退到 WebUI，未知接口必须返回 404。
+	r.HandleFunc("/api/*", http.NotFound)
+	r.HandleFunc("/api", http.NotFound)
 
 	if s.staticFS != nil {
 		r.Handle("/*", spaFSFileServer(s.staticFS))

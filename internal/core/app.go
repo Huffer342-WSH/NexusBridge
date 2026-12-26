@@ -4,7 +4,6 @@ package core
 import (
 	"context"
 	"path/filepath"
-	"strings"
 	"sync"
 	"time"
 
@@ -18,7 +17,7 @@ import (
 	"nexusbridge/internal/storage"
 )
 
-// App 组合持久化、站点抓取、订阅执行和外部服务适配。
+// App 组合媒体管理、站点抓取、qB 联动和代理设置。
 type App struct {
 	cfg                  config.Config
 	store                *storage.SQLiteStore
@@ -58,8 +57,6 @@ type App struct {
 	maintenanceWG        sync.WaitGroup
 	siteLockMu           sync.Mutex
 	siteLocks            map[string]*contextMutex
-	subscriptionLockMu   sync.Mutex
-	subscriptionLocks    map[string]*contextMutex
 	hashLockMu           sync.Mutex
 	hashLocks            map[string]*contextMutex
 	seriesLockMu         sync.Mutex
@@ -100,7 +97,7 @@ func NewApp(ctx context.Context, cfg config.Config) (*App, error) {
 		cfg: cfg, store: store, sites: sites, siteIDs: siteIDs,
 		ctx: appCtx, cancel: cancel, qbRuntime: map[storage.TorrentKey]storage.QBSnapshotRecord{},
 		pinnedBySite:   map[string]map[storage.TorrentKey]int{},
-		automationWake: make(chan struct{}, 1), siteLocks: map[string]*contextMutex{}, subscriptionLocks: map[string]*contextMutex{},
+		automationWake: make(chan struct{}, 1), siteLocks: map[string]*contextMutex{},
 		hashLocks: map[string]*contextMutex{}, seriesLocks: map[string]*contextMutex{},
 		subtitlePrewarm:      make(chan struct{}, 2),
 		subtitleQueued:       map[string]struct{}{},
@@ -141,35 +138,10 @@ func NewApp(ctx context.Context, cfg config.Config) (*App, error) {
 		_ = store.Close()
 		return nil, err
 	}
-	if err := store.RecoverInterruptedSubscriptionWork(ctx); err != nil {
-		cancel()
-		_ = store.Close()
-		return nil, err
-	}
 	if err := store.RecoverInterruptedSiteFetchJobs(ctx); err != nil {
 		cancel()
 		_ = store.Close()
 		return nil, err
-	}
-	existingRules, err := store.ListRules(ctx)
-	if err != nil {
-		cancel()
-		_ = store.Close()
-		return nil, err
-	}
-	existingRuleNames := make(map[string]struct{}, len(existingRules))
-	for _, rule := range existingRules {
-		existingRuleNames[strings.ToLower(strings.TrimSpace(rule.Name))] = struct{}{}
-	}
-	for _, rule := range cfg.Rules {
-		if _, exists := existingRuleNames[strings.ToLower(strings.TrimSpace(rule.Name))]; exists {
-			continue
-		}
-		if err := store.SaveRule(ctx, ruleToRecord(ruleFromConfig(rule))); err != nil {
-			cancel()
-			_ = store.Close()
-			return nil, err
-		}
 	}
 	app.startStorageMaintenance()
 	app.startSubtitleAutomation()

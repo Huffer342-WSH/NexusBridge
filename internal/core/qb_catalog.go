@@ -6,6 +6,7 @@ import (
 	"sort"
 	"strings"
 	"time"
+	"unicode"
 
 	"nexusbridge/internal/storage"
 )
@@ -123,7 +124,10 @@ func (a *App) GetQBTags(ctx context.Context, refresh bool) (QBTagsResult, error)
 
 // CreateQBTags 在 qB 中创建标签并刷新本地快照。
 func (a *App) CreateQBTags(ctx context.Context, tags []string) (QBTagsResult, error) {
-	tags = mergeTags(tags)
+	for i, tag := range tags {
+		tags[i] = sanitizeTag(tag)
+	}
+	tags = normalizeStrings(tags)
 	if len(tags) == 0 {
 		return QBTagsResult{}, fmt.Errorf("at least one qb tag is required")
 	}
@@ -167,6 +171,38 @@ func tagsFromRecords(records []storage.QBTagRecord, state storage.QBCacheStateRe
 	if !state.SyncedAt.IsZero() {
 		value := state.SyncedAt
 		result.SyncedAt = &value
+	}
+	return result
+}
+
+func sanitizeTag(value string) string {
+	var builder strings.Builder
+	for _, r := range strings.TrimSpace(value) {
+		if unicode.IsControl(r) || r == ',' {
+			builder.WriteRune('_')
+			continue
+		}
+		builder.WriteRune(r)
+	}
+	runes := []rune(strings.TrimSpace(builder.String()))
+	return string(runes[:min(len(runes), 64)])
+}
+
+// normalizeStrings 清理空值，并按不区分大小写的值去重。
+func normalizeStrings(values []string) []string {
+	seen := map[string]struct{}{}
+	result := make([]string, 0, len(values))
+	for _, value := range values {
+		value = strings.TrimSpace(value)
+		key := strings.ToLower(value)
+		if value == "" {
+			continue
+		}
+		if _, ok := seen[key]; ok {
+			continue
+		}
+		seen[key] = struct{}{}
+		result = append(result, value)
 	}
 	return result
 }

@@ -26,7 +26,7 @@ html {
 
 body {
   margin: 0;
-  min-width: 320px;
+  min-width: min(320px, 100%);
   background: linear-gradient(180deg, rgba(37, 99, 235, 0.08), rgba(37, 99, 235, 0) 260px), #f4f6fb;
 }
 
@@ -850,304 +850,6 @@ h3 {
   gap: 14px;
 }
 
-.subscriptions-workspace {
-  min-width: 0;
-}
-
-.workspace-header,
-.workspace-header > div,
-.schedule-list article,
-.plan-item,
-.resource-create-form {
-  display: grid;
-  gap: 10px;
-}
-
-.workspace-header {
-  grid-template-columns: minmax(0, 1fr) auto;
-  align-items: center;
-}
-
-.workspace-two-pane {
-  display: grid;
-  grid-template-columns: minmax(230px, 0.34fr) minmax(0, 1fr);
-  gap: 14px;
-  margin-bottom: 14px;
-}
-
-.rules-workspace-grid {
-  display: grid;
-  grid-template-columns: minmax(190px, 0.38fr) minmax(420px, 1fr) minmax(360px, 0.9fr);
-  align-items: start;
-  gap: 14px;
-  margin-bottom: 14px;
-}
-
-.rule-preview-side {
-  position: sticky;
-  top: 14px;
-  max-height: calc(100vh - 120px);
-  overflow: hidden;
-}
-
-.rule-preview-side > .n-card__content {
-  max-height: calc(100vh - 190px);
-  overflow: auto;
-}
-
-.entity-list {
-  display: grid;
-  gap: 7px;
-}
-
-.entity-list > button {
-  display: flex;
-  width: 100%;
-  align-items: center;
-  justify-content: space-between;
-  gap: 10px;
-  border: 1px solid #e4e7ec;
-  border-radius: 7px;
-  padding: 10px;
-  background: #fff;
-  color: #101828;
-  font: inherit;
-  text-align: left;
-  cursor: pointer;
-}
-
-.entity-list > button:hover,
-.entity-list > button.active {
-  border-color: #93c5fd;
-  background: #eff6ff;
-}
-
-.entity-list span,
-.audit-list span,
-.category-tree span,
-.schedule-list header > div {
-  display: grid;
-  min-width: 0;
-  gap: 2px;
-}
-
-.entity-list small,
-.audit-list small,
-.category-tree small,
-.schedule-list small {
-  overflow-wrap: anywhere;
-  color: #667085;
-  font-size: 12px;
-}
-
-.form-grid {
-  display: grid;
-  gap: 0 12px;
-}
-
-.form-grid-2 {
-  grid-template-columns: repeat(2, minmax(0, 1fr));
-}
-
-.form-grid-3 {
-  grid-template-columns: repeat(3, minmax(0, 1fr));
-}
-
-.metric-fields .n-input-number,
-.form-grid .n-input-number,
-.form-grid .n-select,
-.schedule-list .n-input-number {
-  width: 100%;
-}
-
-.metric-pairs {
-  display: grid;
-  grid-template-columns: repeat(2, minmax(0, 1fr));
-  gap: 0 12px;
-}
-
-.range-input-row {
-  display: grid;
-  grid-template-columns: minmax(90px, 1fr) auto minmax(90px, 1fr) 82px;
-  align-items: center;
-  gap: 8px;
-  width: 100%;
-}
-
-.range-input-row:not(:has(> .n-select)) {
-  grid-template-columns: minmax(90px, 1fr) auto minmax(90px, 1fr);
-}
-
-.range-input-row.published-range {
-  grid-template-columns: auto minmax(100px, 1fr) 90px;
-}
-
-.range-input-row .n-input-number,
-.range-input-row .n-select {
-  width: 100%;
-}
-
-.template-help,
-.batch-hint {
-  margin-bottom: 12px;
-}
-
-.preview-card {
-  margin-bottom: 14px;
-}
-
-.preview-summary,
-.preview-status-tags {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 6px;
-}
-
-.preview-summary {
-  margin-bottom: 10px;
-}
-
-.rule-preview-results .result-row {
-  grid-template-columns: auto minmax(180px, 1fr);
-  border: 1px solid #eaecf0;
-  border-radius: 8px;
-  padding: 10px;
-  background: #f8fafc;
-}
-
-.rule-preview-results .result-row.matched {
-  border-color: #86efac;
-  background: #f0fdf4;
-}
-
-.rule-preview-results .result-row > p,
-.rule-preview-results .preview-status-tags {
-  grid-column: 2;
-}
-
-.rule-hover-details {
-  display: grid;
-  max-width: 480px;
-  gap: 6px;
-  font-size: 13px;
-}
-
-.rule-hover-details span {
-  overflow-wrap: anywhere;
-}
-
-.result-table,
-.plan-list,
-.audit-list,
-.schedule-list,
-.category-tree {
-  display: grid;
-  gap: 8px;
-}
-
-.result-row {
-  display: grid;
-  grid-template-columns: auto minmax(180px, 0.8fr) auto minmax(220px, 1fr);
-  align-items: center;
-  gap: 10px;
-  border-bottom: 1px solid #eaecf0;
-  padding: 8px 2px;
-}
-
-.result-row:last-child {
-  border-bottom: 0;
-}
-
-.result-row > div {
-  display: grid;
-  min-width: 0;
-  gap: 3px;
-}
-
-.result-row small,
-.result-row p {
-  color: #667085;
-  font-size: 12px;
-  overflow-wrap: anywhere;
-}
-
-.automation-grid,
-.batch-grid {
-  display: grid;
-  grid-template-columns: repeat(2, minmax(0, 1fr));
-  gap: 14px;
-  margin-bottom: 14px;
-}
-
-.automation-grid > :first-child {
-  grid-row: span 2;
-}
-
-.schedule-list article,
-.plan-item {
-  border: 1px solid #e4e7ec;
-  border-radius: 8px;
-  padding: 12px;
-  background: #fff;
-}
-
-.schedule-list header,
-.plan-item header {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 12px;
-}
-
-.schedule-meta,
-.plan-grid {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 6px 16px;
-  font-size: 12px;
-}
-
-.plan-grid > span {
-  min-width: min(280px, 100%);
-  overflow-wrap: anywhere;
-}
-
-.category-tree {
-  max-height: 280px;
-  margin-bottom: 14px;
-  overflow: auto;
-}
-
-.category-tree > div {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  border-bottom: 1px solid #f2f4f7;
-  padding-top: 7px;
-  padding-bottom: 7px;
-}
-
-.tag-cloud {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 7px;
-  margin-bottom: 14px;
-}
-
-.audit-list > div {
-  display: grid;
-  grid-template-columns: minmax(160px, 1fr) auto minmax(180px, 0.6fr);
-  align-items: center;
-  gap: 10px;
-  border-bottom: 1px solid #eaecf0;
-  padding: 8px 2px;
-}
-
-.audit-list > div:last-child {
-  border-bottom: 0;
-}
-
 .settings-tabs {
   display: flex;
   flex-wrap: wrap;
@@ -1191,23 +893,14 @@ h3 {
   margin-bottom: 10px;
 }
 
-.task-item {
-  border: 1px solid #eaecf0;
-  border-radius: 8px;
-  padding: 10px;
-  background: #ffffff;
-}
-
-.task-error {
-  margin-top: 8px;
-}
-
 .text-break {
   overflow-wrap: anywhere;
 }
 
 .download-modal {
   width: min(720px, calc(100vw - 28px));
+  max-height: 92vh;
+  overflow-y: auto;
 }
 
 .mobile-bottom-nav {
@@ -1754,8 +1447,9 @@ h3 {
     left: 12px;
     z-index: 20;
     display: grid;
-    grid-template-columns: repeat(7, minmax(0, 1fr));
-    gap: 6px;
+    grid-auto-flow: column;
+    grid-auto-columns: minmax(max-content, 1fr);
+    gap: 4px;
     border: 1px solid #d0d5dd;
     border-radius: 14px;
     padding: 7px;
@@ -1770,7 +1464,8 @@ h3 {
     gap: 3px;
     border: 0;
     border-radius: 10px;
-    padding: 7px 4px;
+    padding: 7px 2px;
+    white-space: nowrap;
     color: #667085;
     background: transparent;
     font: inherit;
@@ -1869,47 +1564,6 @@ h3 {
   .settings-tabs {
     display: grid;
     grid-template-columns: 1fr;
-  }
-
-  .workspace-header,
-  .workspace-two-pane,
-  .rules-workspace-grid,
-  .automation-grid,
-  .batch-grid,
-  .form-grid-2,
-  .form-grid-3,
-  .metric-pairs,
-  .result-row,
-  .audit-list > div {
-    grid-template-columns: minmax(0, 1fr);
-  }
-
-  .workspace-header > .n-button,
-  .subscriptions-workspace .n-space {
-    width: 100%;
-  }
-
-  .automation-grid > :first-child {
-    grid-row: auto;
-  }
-
-  .result-row {
-    align-items: start;
-  }
-
-  .rule-preview-side {
-    position: static;
-    max-height: none;
-  }
-
-  .rule-preview-side > .n-card__content {
-    max-height: none;
-  }
-
-  .range-input-row,
-  .range-input-row:not(:has(> .n-select)),
-  .range-input-row.published-range {
-    grid-template-columns: minmax(0, 1fr);
   }
 
   .playback-app-header {

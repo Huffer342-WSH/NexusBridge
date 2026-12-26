@@ -11,7 +11,6 @@ const (
 	MaxTorrentListLimit     = 500
 	defaultTorrentListLimit = 100
 	QBittorrentSettingKey   = "qbittorrent"
-	LLMSettingKey           = "llm"
 	NetworkSettingKey       = "network"
 	// FetchSettingKey 是全局站点抓取设置的存储键。
 	FetchSettingKey = "fetch"

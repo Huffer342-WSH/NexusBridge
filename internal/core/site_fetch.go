@@ -26,12 +26,6 @@ type activeSiteFetch struct {
 	done  chan struct{}
 }
 
-type sitePageExecution struct {
-	matched int
-	sent    int
-	errors  []error
-}
-
 // GetFetchSettings 返回运行时全局抓取设置。
 func (a *App) GetFetchSettings(ctx context.Context) (FetchSettings, error) {
 	settings := FetchSettings{MaxPages: defaultFetchMaxPages}
@@ -276,11 +270,6 @@ func (a *App) scanSitePages(ctx context.Context, job *storage.SiteFetchJobRecord
 			nonFatalErrors = append(nonFatalErrors, fmt.Errorf("page %d torrent files: %w", pageNumber, fileErr))
 		}
 
-		execution := a.executeSiteSubscriptionsForPage(ctx, site.ID, job.Trigger, len(records), len(upsert.Inserted))
-		job.MatchedCount += execution.matched
-		job.SentCount += execution.sent
-		nonFatalErrors = append(nonFatalErrors, execution.errors...)
-
 		for _, entry := range normalEntries {
 			key := storage.TorrentKey{SiteID: entry.SiteID, TorrentID: strconv.Itoa(entry.ID)}
 			if _, insertedNow := insertedKeys[key]; insertedNow {
@@ -319,65 +308,6 @@ func (a *App) scanSitePages(ctx context.Context, job *storage.SiteFetchJobRecord
 		job.StopReason = "completed"
 	}
 	return *job, nil
-}
-
-func (a *App) executeSiteSubscriptionsForPage(ctx context.Context, siteID, trigger string, fetched, inserted int) sitePageExecution {
-	result := sitePageExecution{}
-	records, err := a.store.ListEnabledSubscriptionsBySite(ctx, siteID)
-	if err != nil {
-		result.errors = append(result.errors, err)
-		return result
-	}
-	if len(records) == 0 {
-		return result
-	}
-	assigned, err := a.assignPendingSiteTorrents(ctx, siteID, records)
-	if err != nil {
-		result.errors = append(result.errors, err)
-		return result
-	}
-	for _, count := range assigned {
-		result.matched += count
-	}
-	for _, record := range records {
-		subscription := subscriptionFromRecord(record)
-		ruleRecord, ok, err := a.store.GetRule(ctx, subscription.RuleName)
-		if err != nil {
-			result.errors = append(result.errors, err)
-			continue
-		}
-		if !ok {
-			continue
-		}
-		run := storage.SubscriptionRunRecord{
-			ID: newSubscriptionRunID(subscription.ID, siteID, trigger), SubscriptionID: subscription.ID,
-			SiteID: siteID, Trigger: trigger, Status: "running", FetchedCount: fetched,
-			InsertedCount: inserted, MatchedCount: assigned[subscription.ID], StartedAt: time.Now(),
-		}
-		if err := a.store.SaveSubscriptionRun(ctx, run); err != nil {
-			result.errors = append(result.errors, err)
-			continue
-		}
-		counts, runErr := a.runSubscriptionCandidates(ctx, subscription, ruleFromRecord(ruleRecord), trigger, siteID)
-		run.AttemptedCount = counts.attempted
-		run.SentCount = counts.sent
-		run.ExistsCount = counts.exists
-		run.FailedCount = counts.failed
-		run.SkippedCount = counts.skipped
-		run.FinishedAt = time.Now()
-		result.sent += counts.sent
-		if runErr != nil {
-			run.Status = "failed"
-			run.Error = runErr.Error()
-			result.errors = append(result.errors, fmt.Errorf("subscription %s: %w", subscription.ID, runErr))
-		} else {
-			run.Status = "completed"
-		}
-		if err := a.store.SaveSubscriptionRun(context.WithoutCancel(ctx), run); err != nil {
-			result.errors = append(result.errors, err)
-		}
-	}
-	return result
 }
 
 // nextSitePageURL 根据分页声明构造下一页，并用网页链接判断是否仍有后续页。
@@ -447,7 +377,7 @@ func siteFetchJobFromRecord(record storage.SiteFetchJobRecord) SiteFetchJob {
 		ID: record.ID, SiteID: record.SiteID, Trigger: record.Trigger, Mode: record.Mode,
 		RequestedPages: record.RequestedPages, Status: record.Status, CurrentPage: record.CurrentPage,
 		PagesFetched: record.PagesFetched, Fetched: record.FetchedCount, Inserted: record.InsertedCount,
-		Changed: record.ChangedCount, Matched: record.MatchedCount, DownloadSent: record.SentCount,
+		Changed:    record.ChangedCount,
 		FilesSaved: record.FilesSaved, FilesFailed: record.FilesFailed, StopReason: record.StopReason,
 		Error: record.Error, CreatedAt: record.CreatedAt, UpdatedAt: record.UpdatedAt,
 	}

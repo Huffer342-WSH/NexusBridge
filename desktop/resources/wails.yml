@@ -8,7 +8,7 @@ info:
   companyName: "NexusBridge"
   productName: "NexusBridge Desktop"
   productIdentifier: "com.nexusbridge.desktop"
-  description: "NexusPHP torrent search, qBittorrent sync and media organizer"
+  description: "Media manager with NexusPHP and qBittorrent integration"
   copyright: "Copyright 2026 NexusBridge"
   comments: "NexusBridge Desktop"
   version: "0.1.0"

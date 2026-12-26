@@ -70,24 +70,6 @@ type FetchService interface {
 	ListSiteFetchJobs(ctx context.Context, siteID string, limit int) ([]SiteFetchJob, error)
 	GetFetchSettings(ctx context.Context) (FetchSettings, error)
 	SaveFetchSettings(ctx context.Context, settings FetchSettings) (FetchSettings, error)
-}
-
-type RuleService interface {
-	ListRules(ctx context.Context) ([]Rule, error)
-	SaveRule(ctx context.Context, rule Rule) (Rule, error)
-	RenameRule(ctx context.Context, oldName string, rule Rule) (Rule, error)
-	DeleteRule(ctx context.Context, name string) (bool, error)
-	PreviewRule(ctx context.Context, request RulePreviewRequest) (RulePreviewResult, error)
-	RuleFilterOptions(ctx context.Context, siteID string) (RuleFilterOptions, error)
-}
-
-type SubscriptionService interface {
-	ListSubscriptions(ctx context.Context) ([]Subscription, error)
-	SaveSubscription(ctx context.Context, subscription Subscription) (Subscription, error)
-	DeleteSubscription(ctx context.Context, id string) (bool, error)
-	PreviewSubscription(ctx context.Context, id string, limit int) (SubscriptionPreview, error)
-	ListSubscriptionCandidates(ctx context.Context, subscriptionID, status string) ([]SubscriptionCandidate, error)
-	ListSubscriptionRuns(ctx context.Context, subscriptionID string) ([]SubscriptionRun, error)
 	GetSiteSchedule(ctx context.Context, siteID string) (SiteSchedule, error)
 	SaveSiteSchedule(ctx context.Context, schedule SiteSchedule) (SiteSchedule, error)
 }
@@ -110,19 +92,10 @@ type RecoveryService interface {
 	RecoverFolders(ctx context.Context, request RecoveryBatchRequest) (RecoveryBatchResult, error)
 }
 
-type BatchDownloadService interface {
-	PreviewBatchDownload(ctx context.Context, request BatchDownloadRequest) (BatchDownloadPreview, error)
-	ExecuteBatchDownload(ctx context.Context, request BatchDownloadRequest) (BatchDownloadResult, error)
-	RetryDownloadTask(ctx context.Context, id string) (DownloadTask, error)
-}
-
-type DownloadTaskService interface {
-	ListDownloadTasks(ctx context.Context) ([]DownloadTask, error)
+// QBService 提供 qB 同步、下载预览和手动添加。
+type QBService interface {
 	SyncQB(ctx context.Context) (QBSyncResult, error)
 	PollQB(ctx context.Context, rid int) (QBPollResult, error)
-}
-
-type OrganizeTaskService interface {
-	ListOrganizeTasks(ctx context.Context) ([]OrganizeTask, error)
-	OrganizePending(ctx context.Context) (OrganizeResult, error)
+	PreviewTorrentDownload(ctx context.Context, request ManualDownloadRequest) (DownloadPreview, error)
+	SendTorrentDownload(ctx context.Context, request ManualDownloadRequest) (DownloadResult, error)
 }

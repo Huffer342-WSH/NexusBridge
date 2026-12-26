@@ -191,7 +191,7 @@ func (a *App) FetchSite(ctx context.Context, siteID string) (FetchResult, error)
 	job, err := a.runTrackedSiteFetch(ctx, siteID, "manual", SiteFetchRequest{Mode: "incremental"})
 	result := FetchResult{
 		SiteID: job.SiteID, Fetched: job.Fetched, Inserted: job.Inserted, Changed: job.Changed,
-		Matched: job.Matched, DownloadSent: job.DownloadSent, FilesSaved: job.FilesSaved, FilesFailed: job.FilesFailed,
+		FilesSaved: job.FilesSaved, FilesFailed: job.FilesFailed,
 	}
 	if err != nil {
 		result.Status = "failed"
@@ -199,11 +199,6 @@ func (a *App) FetchSite(ctx context.Context, siteID string) (FetchResult, error)
 	}
 	result.Status = "ok"
 	return result, nil
-}
-
-// RunOnce 保留内部调用兼容，实际执行与统一站点抓取入口相同的增量订阅流程。
-func (a *App) RunOnce(ctx context.Context, siteID string) (FetchResult, error) {
-	return a.FetchSite(ctx, siteID)
 }
 
 // loadRuntimeSites 加载目录站点并合并旧配置站点。

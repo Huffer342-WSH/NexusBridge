@@ -1,13 +1,10 @@
 <!-- 应用壳负责页面导航、共享状态和跨组件操作协调。 -->
 <script setup lang="ts">
 import {
-  BellRing,
-  Bot,
   CloudDownload,
   Database,
   ExternalLink,
   Film,
-  FolderKanban,
   FolderOpen,
   KeyRound,
   Network,
@@ -22,6 +19,7 @@ import {
   NAlert,
   NButton,
   NCard,
+  NCheckbox,
   NConfigProvider,
   NForm,
   NFormItem,
@@ -38,18 +36,16 @@ import {
 } from 'naive-ui';
 import { RouterLink, RouterView, useRoute } from 'vue-router';
 import { api } from './api';
+import QBFilePicker from './components/QBFilePicker.vue';
 import { useQBStatusPolling } from './composables/useQBStatusPolling';
 import { useSiteFetchJobs } from './composables/useSiteFetchJobs';
 import { createDefaultQBittorrentConfig, resolveQBWebUIURL } from './config/qbittorrent';
 import { isWailsDesktop, openExternalURL } from './utils/runtime';
 import type {
   DownloadPreview,
-  DownloadTask,
   Health,
   FetchSettings,
-  LLMConfig,
   NetworkConfig,
-  OrganizeTask,
   QBittorrentConfig,
   Session,
   Site,
@@ -61,8 +57,8 @@ import type {
   QBPollResult,
 } from './types';
 
-type PageKey = 'media' | 'libraries' | 'files' | 'subscriptions' | 'tasks' | 'logs' | 'settings';
-type SettingsPageKey = 'sites' | 'media-libraries' | 'network' | 'llm' | 'qbittorrent' | 'mihomo';
+type PageKey = 'media' | 'libraries' | 'files' | 'logs' | 'settings';
+type SettingsPageKey = 'sites' | 'media-libraries' | 'network' | 'qbittorrent' | 'mihomo';
 type SiteCredentialDraft = { user_agent: string; cookie: string };
 
 const themeOverrides: GlobalThemeOverrides = {
@@ -84,17 +80,14 @@ const navItems: Array<{ key: PageKey; label: string; icon: typeof CloudDownload;
   { key: 'media', label: '媒体', icon: CloudDownload, to: '/media' },
   { key: 'libraries', label: '媒体库', icon: Film, to: '/libraries' },
   { key: 'files', label: '文件', icon: FolderOpen, to: '/files' },
-  { key: 'subscriptions', label: '订阅', icon: BellRing, to: '/subscriptions' },
-  { key: 'tasks', label: '任务', icon: FolderKanban, to: '/tasks' },
   { key: 'logs', label: '日志', icon: ScrollText, to: '/logs' },
   { key: 'settings', label: '设置', icon: Settings, to: '/settings/sites' },
 ];
 
 const settingsItems: Array<{ key: SettingsPageKey; label: string; icon: typeof KeyRound; to: string }> = [
-  { key: 'sites', label: '站点', icon: KeyRound, to: '/settings/sites' },
-  { key: 'media-libraries', label: '媒体库', icon: Film, to: '/settings/media-libraries' },
+  { key: 'sites', label: '站点设置', icon: KeyRound, to: '/settings/sites' },
+  { key: 'media-libraries', label: '媒体库设置', icon: Film, to: '/settings/media-libraries' },
   { key: 'network', label: '网络代理', icon: Network, to: '/settings/network' },
-  { key: 'llm', label: 'LLM', icon: Bot, to: '/settings/llm' },
   { key: 'qbittorrent', label: 'qBittorrent', icon: Database, to: '/settings/qbittorrent' },
   { key: 'mihomo', label: 'Mihomo', icon: Network, to: '/settings/mihomo' },
 ];
@@ -113,22 +106,22 @@ const mediaQuery = ref<TorrentPageQuery>({
   sort_by: 'published_at',
   sort_direction: 'desc',
 });
-const downloadTasks = ref<DownloadTask[]>([]);
-const organizeTasks = ref<OrganizeTask[]>([]);
 const siteCredentials = ref<Record<string, SiteCredentialDraft>>({});
 const siteAttendances = ref<Record<string, SiteAttendance>>({});
 const siteActions = ref<Record<string, 'fetch' | 'save' | 'attendance' | ''>>({});
 const fetchSettings = ref<FetchSettings>({ max_pages: 3 });
 const fetchJobs = ref<SiteFetchJob[]>([]);
 const qbConfig = ref<QBittorrentConfig>(createDefaultQBittorrentConfig());
-const llmConfig = ref<LLMConfig>({
-  base_url: '',
-  api_key: '',
-  model: '',
-});
 const networkConfig = ref<NetworkConfig>({ mode: 'system', proxy_url: '', no_proxy: '' });
 const qbTagsText = ref('');
 const downloadPreview = ref<DownloadPreview | null>(null);
+const downloadFiles = ref<Record<number, number>>({});
+const downloadOptions = ref({ paused: false, category: '', save_path: '' });
+const selectedDownloadFiles = computed(() =>
+  (downloadPreview.value?.files ?? [])
+    .filter((f) => downloadFiles.value[f.index])
+    .map(({ index, name, size }) => ({ index, name, size })),
+);
 const downloadDialogOpen = ref(false);
 const downloadDialogLoading = ref(false);
 const downloadDialogSending = ref(false);
@@ -150,11 +143,13 @@ const autoFetchedSites = new Set<string>();
 const autoFetchingSites = new Set<string>();
 
 const showLogin = computed(() => session.value?.requires_login && !loggedIn.value);
-const activeDownloads = computed(() => downloadTasks.value.filter((task) => task.status !== 'completed').length);
-const pendingOrganize = computed(() => organizeTasks.value.filter((task) => task.status !== 'completed').length);
 const activePage = computed(() => route.meta.page as PageKey | 'playback' | 'not-found');
 const activeSettingsPage = computed(() => route.meta.settingsPage as SettingsPageKey | undefined);
 const currentTitle = computed(() => (typeof route.meta.title === 'string' ? route.meta.title : 'NexusBridge'));
+const playbackReturn = computed(() => {
+  if (route.name === 'playback-series') return { path: '/libraries', label: '返回媒体库' };
+  return { path: '/media', label: '返回媒体库' };
+});
 const isPlaybackLayout = computed(() => route.meta.layout === 'playback');
 
 /** 为当前路由组件提供所需状态，避免页面组件接管全局状态。 */
@@ -171,17 +166,8 @@ const currentViewProps = computed<Record<string, unknown>>(() => {
         qbConnected: qbConnected.value,
         qbStatusReady: qbStatusReady.value,
       };
-    case 'tasks':
-      return {
-        downloadTasks: downloadTasks.value,
-        organizeTasks: organizeTasks.value,
-        activeDownloads: activeDownloads.value,
-        pendingOrganize: pendingOrganize.value,
-      };
     case 'files':
       return { sites: sites.value };
-    case 'subscriptions':
-      return { sites: sites.value, torrents: torrents.value };
     case 'settings-sites':
       return {
         sites: sites.value,
@@ -191,8 +177,6 @@ const currentViewProps = computed<Record<string, unknown>>(() => {
         fetchSettings: fetchSettings.value,
         fetchJobs: fetchJobs.value,
       };
-    case 'settings-llm':
-      return { config: llmConfig.value };
     case 'settings-network':
       return { config: networkConfig.value };
     case 'settings-qbittorrent':
@@ -217,8 +201,6 @@ const currentViewListeners = computed((): Record<string, CallableFunction> => {
         controlQb: controlTorrentQB,
         queryChange: handleMediaQueryChange,
       };
-    case 'tasks':
-      return { organize: organizePending };
     case 'files':
     case 'settings-mihomo':
       return { message: setMessage };
@@ -231,8 +213,6 @@ const currentViewListeners = computed((): Record<string, CallableFunction> => {
         fetch: fetchSite,
         saveFetchSettings,
       };
-    case 'settings-llm':
-      return { update: updateLLMConfig, save: saveLLM };
     case 'settings-network':
       return { update: updateNetworkConfig, save: saveNetwork };
     case 'settings-qbittorrent':
@@ -357,11 +337,6 @@ function updateQBConfig(patch: Partial<QBittorrentConfig>) {
   qbConfig.value = { ...qbConfig.value, ...patch };
 }
 
-/** 更新 LLM 配置草稿。 */
-function updateLLMConfig(patch: Partial<LLMConfig>) {
-  llmConfig.value = { ...llmConfig.value, ...patch };
-}
-
 /** 更新网络代理配置草稿。 */
 function updateNetworkConfig(patch: Partial<NetworkConfig>) {
   networkConfig.value = { ...networkConfig.value, ...patch };
@@ -384,6 +359,7 @@ function browserTimeZone(): string {
 
 /** 刷新后端健康状态、设置和数据库快照。 */
 async function refresh(clearMessage = true) {
+  const pageVersion = torrentPageRequestVersion;
   loading.value = true;
   if (clearMessage) {
     message.value = '';
@@ -392,18 +368,12 @@ async function refresh(clearMessage = true) {
     const [healthData, siteData, torrentData, fetchSettingsData, fetchJobData] = await Promise.all([
       api.health(),
       api.sites(),
-      api.torrents(mediaQuery.value),
+      activePage.value === 'media' ? api.torrents(mediaQuery.value) : undefined,
       api.getFetchSettings(),
       api.getSiteFetchJobs(undefined, 100),
     ]);
     const attendanceRequest = Promise.allSettled(siteData.map((site) => api.getSiteAttendance(site.id)));
-    const [qbData, llmData, networkData, downloadData, organizeData] = await Promise.all([
-      api.getQBittorrent(),
-      api.getLLM(),
-      api.getNetwork(),
-      api.downloadTasks(),
-      api.organizeTasks(),
-    ]);
+    const [qbData, networkData] = await Promise.all([api.getQBittorrent(), api.getNetwork()]);
     const attendanceResults = await attendanceRequest;
     health.value = healthData;
     sites.value = siteData;
@@ -433,17 +403,16 @@ async function refresh(clearMessage = true) {
       };
     }
     siteAttendances.value = nextAttendances;
-    mediaQuery.value = { ...mediaQuery.value, offset: torrentData.offset, limit: torrentData.limit };
-    torrents.value = torrentData.items;
-    torrentTotal.value = torrentData.total;
+    if (torrentData && pageVersion === torrentPageRequestVersion) {
+      mediaQuery.value = { ...mediaQuery.value, offset: torrentData.offset, limit: torrentData.limit };
+      replaceMediaItems(torrentData.items);
+      torrentTotal.value = torrentData.total;
+    }
     fetchSettings.value = fetchSettingsData;
     fetchJobs.value = fetchJobData;
     qbConfig.value = { ...qbData, auth_mode: qbData.auth_mode ?? 'uid' };
     qbTagsText.value = qbData.tags?.join(', ') ?? '';
-    llmConfig.value = llmData;
     networkConfig.value = networkData;
-    downloadTasks.value = downloadData;
-    organizeTasks.value = organizeData;
     if (activePage.value === 'media') void triggerMediaAutoFetch(mediaQuery.value.site_id);
   } catch (error) {
     message.value = error instanceof Error ? error.message : 'Failed to load dashboard data';
@@ -638,18 +607,6 @@ async function saveQBittorrent() {
   }
 }
 
-/** 保存 LLM 配置。 */
-async function saveLLM() {
-  message.value = '';
-  try {
-    const saved = await api.saveLLM(llmConfig.value);
-    llmConfig.value = saved;
-    message.value = 'LLM settings saved';
-  } catch (error) {
-    message.value = error instanceof Error ? error.message : 'Failed to save LLM settings';
-  }
-}
-
 /** 保存网络代理配置。 */
 async function saveNetwork() {
   message.value = '';
@@ -662,8 +619,10 @@ async function saveNetwork() {
   }
 }
 
-/** 打开种子标题整理和下载确认弹窗。 */
+/** 预览站点种子并确认下载文件。 */
 async function openDownloadDialog(torrent: Torrent) {
+  downloadFiles.value = {};
+  downloadOptions.value = { paused: false, category: qbConfig.value.category ?? '', save_path: '' };
   downloadDialogOpen.value = true;
   downloadDialogLoading.value = true;
   downloadDialogSending.value = false;
@@ -671,15 +630,10 @@ async function openDownloadDialog(torrent: Torrent) {
   downloadPreview.value = null;
   try {
     downloadPreview.value = await api.previewTorrentDownload(torrent.site_id, torrent.id);
+    downloadFiles.value = Object.fromEntries(downloadPreview.value.files.map((f) => [f.index, 1]));
   } catch (error) {
     downloadDialogError.value = error instanceof Error ? error.message : 'Failed to preview download';
-    downloadPreview.value = {
-      site_id: torrent.site_id,
-      torrent_id: torrent.id,
-      original_title: torrent.title,
-      formatted_title: torrent.title,
-      download_url: torrent.download_url ?? '',
-    };
+    downloadPreview.value = null;
   } finally {
     downloadDialogLoading.value = false;
   }
@@ -697,21 +651,20 @@ function closeDownloadDialog() {
 
 /** 发送当前确认的 torrent 到 qB。 */
 async function sendDownload() {
-  if (!downloadPreview.value) {
+  if (!downloadPreview.value?.info_hash || !selectedDownloadFiles.value.length || downloadDialogSending.value) {
     return;
   }
   downloadDialogSending.value = true;
   downloadDialogError.value = '';
   try {
-    const task = await api.sendTorrentDownload(
-      downloadPreview.value.site_id,
-      downloadPreview.value.torrent_id,
-      downloadPreview.value.formatted_title,
-    );
-    message.value = `Download task ${task.status}: ${task.torrent_title}`;
+    const result = await api.sendTorrentDownload(downloadPreview.value.site_id, downloadPreview.value.torrent_id, {
+      ...downloadOptions.value,
+      info_hash: downloadPreview.value.info_hash,
+      files: selectedDownloadFiles.value,
+    });
+    message.value = result.status === 'exists' ? '任务已存在，未修改其文件选择。' : '已发送到 qBittorrent';
     downloadDialogOpen.value = false;
     await refresh(false);
-    triggerQBPoll(true);
   } catch (error) {
     downloadDialogError.value = error instanceof Error ? error.message : 'Failed to send download';
   } finally {
@@ -726,7 +679,7 @@ async function syncQBittorrent() {
   try {
     const result = await api.syncQB();
     markQBStatusReady();
-    message.value = `qB 同步：匹配 ${result.torrent_matched ?? 0}，更新 ${result.torrent_updated ?? 0}，移除 ${result.torrent_removed ?? 0}，完成 ${result.completed}`;
+    message.value = `qB 同步：匹配 ${result.torrent_matched ?? 0}，更新 ${result.torrent_updated ?? 0}，移除 ${result.torrent_removed ?? 0}`;
     await refresh(false);
     triggerQBPoll(true);
   } catch (error) {
@@ -783,18 +736,6 @@ async function openQBittorrent() {
   }
 }
 
-/** 处理数据库中的待整理任务。 */
-async function organizePending() {
-  message.value = '';
-  try {
-    const result = await api.organizePending();
-    message.value = `Organize processed ${result.processed}, failed ${result.failed}, dry run ${result.dry_run}`;
-    await refresh();
-  } catch (error) {
-    message.value = error instanceof Error ? error.message : 'Organize failed';
-  }
-}
-
 onMounted(async () => {
   try {
     session.value = await api.session();
@@ -818,15 +759,15 @@ watch(isPlaybackLayout, (playbackLayout, previous) => {
     <NGlobalStyle />
     <div v-if="isPlaybackLayout && !showLogin" class="playback-app-shell">
       <header class="playback-app-header">
-        <RouterLink :to="route.name === 'playback-series' ? '/libraries' : '/media'" class="playback-brand">
+        <RouterLink :to="playbackReturn.path" class="playback-brand">
           <NIcon :component="Database" size="25" class="brand-icon" />
           <span>
             <strong>NexusBridge</strong>
             <small>{{ currentTitle }}</small>
           </span>
         </RouterLink>
-        <RouterLink v-slot="{ href, navigate }" :to="route.name === 'playback-series' ? '/libraries' : '/media'" custom>
-          <NButton tag="a" :href="href" secondary @click="navigate"> 返回媒体库 </NButton>
+        <RouterLink v-slot="{ href, navigate }" :to="playbackReturn.path" custom>
+          <NButton tag="a" :href="href" secondary @click="navigate">{{ playbackReturn.label }}</NButton>
         </RouterLink>
       </header>
       <RouterView />
@@ -985,38 +926,41 @@ watch(isPlaybackLayout, (playbackLayout, previous) => {
       v-if="!isPlaybackLayout"
       v-model:show="downloadDialogOpen"
       preset="card"
-      title="Download"
+      title="添加到 qBittorrent"
       class="download-modal"
       :mask-closable="!downloadDialogSending"
       :closable="!downloadDialogSending"
       @close="closeDownloadDialog"
     >
-      <NAlert v-if="downloadDialogLoading" type="info" :bordered="false"> Extracting title with LLM... </NAlert>
+      <NAlert v-if="downloadDialogLoading" type="info" :bordered="false"> 正在读取标题和文件清单… </NAlert>
       <NAlert v-if="downloadDialogError" type="warning" :bordered="false" class="dialog-alert">
         {{ downloadDialogError }}
       </NAlert>
       <NForm v-if="downloadPreview" class="dialog-form">
-        <NFormItem label="Original Title">
-          <NInput :value="downloadPreview.original_title" type="textarea" readonly :autosize="{ minRows: 3 }" />
-        </NFormItem>
-        <NFormItem label="LLM Result">
-          <NInput v-model:value="downloadPreview.formatted_title" type="textarea" :autosize="{ minRows: 3 }" />
-        </NFormItem>
-        <NFormItem label="Download URL">
-          <NInput :value="downloadPreview.download_url" readonly />
-        </NFormItem>
+        <strong class="text-break">{{ downloadPreview.original_title }}</strong>
+        <NFormItem label="保存路径"
+          ><NInput v-model:value="downloadOptions.save_path" placeholder="使用 qB 默认路径"
+        /></NFormItem>
+        <NFormItem label="分类"><NInput v-model:value="downloadOptions.category" placeholder="默认分类" /></NFormItem>
+        <QBFilePicker
+          v-model="downloadFiles"
+          :files="downloadPreview.files"
+          preview
+          :disabled="downloadDialogSending"
+        />
+        <NCheckbox v-model:checked="downloadOptions.paused">添加后保持暂停</NCheckbox>
       </NForm>
 
       <template #footer>
         <NSpace justify="end">
-          <NButton :disabled="downloadDialogSending" @click="closeDownloadDialog">Cancel</NButton>
+          <NButton :disabled="downloadDialogSending" @click="closeDownloadDialog">取消</NButton>
           <NButton
             type="primary"
             :loading="downloadDialogSending"
-            :disabled="downloadDialogLoading || !downloadPreview?.download_url"
+            :disabled="downloadDialogLoading || !downloadPreview?.info_hash || !selectedDownloadFiles.length"
             @click="sendDownload"
           >
-            Send to qBittorrent
+            发送到 qBittorrent
           </NButton>
         </NSpace>
       </template>

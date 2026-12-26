@@ -55,18 +55,6 @@ const routes: RouteRecordRaw[] = [
     meta: { page: 'files', title: '文件与恢复' },
   },
   {
-    path: '/subscriptions',
-    name: 'subscriptions',
-    component: () => import('./components/SubscriptionsView.vue'),
-    meta: { page: 'subscriptions', title: '订阅与筛选' },
-  },
-  {
-    path: '/tasks',
-    name: 'tasks',
-    component: () => import('./components/TasksView.vue'),
-    meta: { page: 'tasks', title: '任务' },
-  },
-  {
     path: '/logs',
     name: 'logs',
     component: () => import('./components/LogsView.vue'),
@@ -90,12 +78,6 @@ const routes: RouteRecordRaw[] = [
     name: 'settings-network',
     component: () => import('./components/SettingsNetwork.vue'),
     meta: { page: 'settings', settingsPage: 'network', title: '设置 / 网络代理' },
-  },
-  {
-    path: '/settings/llm',
-    name: 'settings-llm',
-    component: () => import('./components/SettingsLLM.vue'),
-    meta: { page: 'settings', settingsPage: 'llm', title: '设置 / LLM' },
   },
   {
     path: '/settings/qbittorrent',

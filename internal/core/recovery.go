@@ -295,7 +295,7 @@ func (a *App) RecoverFolder(ctx context.Context, request RecoveryRequest) (Recov
 		qbTorrent = added.Torrent
 		qbTorrent.Hash = hash
 	}
-	status := statusFromQBTorrent(qbTorrent, storage.DownloadTaskRecord{}, "recovery", time.Now())
+	status := statusFromQBTorrent(qbTorrent, "recovery", time.Now())
 	if selected.Source != "url" {
 		if _, err := a.refreshTorrentQBSnapshot(ctx, match.Torrent, false); err != nil && ctx.Err() == nil {
 			// qB 恢复已成功，快照失败不回滚新任务。

@@ -202,7 +202,7 @@ func normalizeQBTorrentHash(hash string) (string, error) {
 	return hash, nil
 }
 
-// torrentQBHash 优先读取 torrent 文件 v1 hash，并兼容已有下载任务 hash。
+// torrentQBHash 只使用本地种子文件的精确 v1 哈希。
 func (a *App) torrentQBHash(ctx context.Context, torrent Torrent) (string, error) {
 	key := storage.TorrentKey{SiteID: torrent.SiteID, TorrentID: torrent.ID}
 	files, err := a.store.ListTorrentFileMetadata(ctx, []storage.TorrentKey{key})
@@ -211,15 +211,6 @@ func (a *App) torrentQBHash(ctx context.Context, torrent Torrent) (string, error
 	}
 	if file, ok := files[key]; ok && strings.TrimSpace(file.InfoHashV1) != "" {
 		return file.InfoHashV1, nil
-	}
-	tasks, err := a.store.ListDownloadTasksByTorrents(ctx, []storage.TorrentKey{key})
-	if err != nil {
-		return "", err
-	}
-	for _, task := range tasks[torrentKey(torrent)] {
-		if strings.TrimSpace(task.QBHash) != "" {
-			return task.QBHash, nil
-		}
 	}
 	return "", nil
 }

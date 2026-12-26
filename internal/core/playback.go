@@ -238,15 +238,7 @@ func (a *App) ListPlaybackTorrents(ctx context.Context, excludeSiteID, excludeTo
 		if err != nil {
 			return nil, err
 		}
-		keys := make([]storage.TorrentKey, 0, len(torrents))
-		for _, torrent := range torrents {
-			keys = append(keys, storage.TorrentKey{SiteID: torrent.SiteID, TorrentID: torrent.ID})
-		}
-		tasks, err := a.store.ListDownloadTasksByTorrents(ctx, keys)
-		if err != nil {
-			return nil, err
-		}
-		eligible := inspectPlaybackCandidates(ctx, qb, qbByHash, torrents, tasks, excludeSiteID, excludeTorrentID)
+		eligible := inspectPlaybackCandidates(ctx, qb, qbByHash, torrents, excludeSiteID, excludeTorrentID)
 		for i, ok := range eligible {
 			if !ok || len(result) >= limit {
 				continue
@@ -333,7 +325,7 @@ func (a *App) buildQBPlaybackContext(
 	if currentIndex == nil {
 		currentIndex = defaultIndex
 	}
-	status := statusFromQBTorrent(qbTorrent, storage.DownloadTaskRecord{}, "hash", time.Now())
+	status := statusFromQBTorrent(qbTorrent, "hash", time.Now())
 	source := PlaybackSourceQB
 	title := qbTorrent.Name
 	if torrent != nil {
@@ -471,7 +463,7 @@ func playbackMediaType(name string) (PlaybackMediaType, string, bool) {
 	return value.kind, value.mime, ok
 }
 
-// findTorrentByQBHash 从 torrent 元数据和下载任务中反查数据库种子。
+// findTorrentByQBHash 从 torrent 元数据中反查数据库种子。
 func (a *App) findTorrentByQBHash(ctx context.Context, hash string) (*Torrent, error) {
 	hash = strings.TrimSpace(hash)
 	if hash == "" {
@@ -487,19 +479,6 @@ func (a *App) findTorrentByQBHash(ctx context.Context, hash string) (*Torrent, e
 			value := storage.TorrentKey{SiteID: record.SiteID, TorrentID: record.TorrentID}
 			key = &value
 			break
-		}
-	}
-	if key == nil {
-		tasks, err := a.store.ListDownloadTasks(ctx)
-		if err != nil {
-			return nil, err
-		}
-		for _, task := range tasks {
-			if strings.EqualFold(strings.TrimSpace(task.QBHash), hash) {
-				value := storage.TorrentKey{SiteID: task.SiteID, TorrentID: task.TorrentID}
-				key = &value
-				break
-			}
 		}
 	}
 	if key == nil {
@@ -676,7 +655,6 @@ func inspectPlaybackCandidates(
 	qb *qbittorrent.Client,
 	qbByHash map[string]qbittorrent.TorrentInfo,
 	torrents []Torrent,
-	tasks map[string][]storage.DownloadTaskRecord,
 	excludeSiteID, excludeTorrentID string,
 ) []bool {
 	result := make([]bool, len(torrents))
@@ -690,14 +668,6 @@ func inspectPlaybackCandidates(
 		hash := strings.TrimSpace(torrent.InfoHashV1)
 		if hash == "" && torrent.QBStatus != nil {
 			hash = strings.TrimSpace(torrent.QBStatus.Hash)
-		}
-		if hash == "" {
-			for _, task := range tasks[torrentKey(torrent)] {
-				if strings.TrimSpace(task.QBHash) != "" {
-					hash = task.QBHash
-					break
-				}
-			}
 		}
 		qbTorrent, ok := qbByHash[strings.ToLower(hash)]
 		if !ok {

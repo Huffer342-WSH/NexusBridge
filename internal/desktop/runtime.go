@@ -110,7 +110,7 @@ func (r *Runtime) Close() error {
 	return r.closeErr
 }
 
-// APIMiddleware 将桌面端 API 和 RSS 请求交给共享 HTTP Server。
+// APIMiddleware 将桌面端 API 请求交给共享 HTTP Server。
 func APIMiddleware(api http.Handler) func(http.Handler) http.Handler {
 	return func(next http.Handler) http.Handler {
 		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -125,5 +125,5 @@ func APIMiddleware(api http.Handler) func(http.Handler) http.Handler {
 
 // isApplicationRoute 判断请求是否属于共享后端路由。
 func isApplicationRoute(path string) bool {
-	return path == "/api" || strings.HasPrefix(path, "/api/") || path == "/rss" || strings.HasPrefix(path, "/rss/")
+	return path == "/api" || strings.HasPrefix(path, "/api/")
 }

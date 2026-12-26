@@ -42,33 +42,6 @@ func (s *Server) handleSaveQBittorrent(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, saved)
 }
 
-// handleGetLLM 返回 LLM 设置。
-func (s *Server) handleGetLLM(w http.ResponseWriter, r *http.Request) {
-	cfg := s.settings.GetLLMConfig(r.Context())
-	cfg.APIKey = ""
-	writeJSON(w, http.StatusOK, cfg)
-}
-
-// handleSaveLLM 保存 LLM 设置。
-func (s *Server) handleSaveLLM(w http.ResponseWriter, r *http.Request) {
-	var cfg config.LLMConfig
-	if err := json.NewDecoder(r.Body).Decode(&cfg); err != nil {
-		writeError(w, http.StatusBadRequest, err)
-		return
-	}
-	if cfg.APIKey == "" {
-		current := s.settings.GetLLMConfig(r.Context())
-		cfg.APIKey = current.APIKey
-	}
-	saved, err := s.settings.SaveLLMConfig(r.Context(), cfg)
-	if err != nil {
-		writeError(w, http.StatusBadRequest, err)
-		return
-	}
-	saved.APIKey = ""
-	writeJSON(w, http.StatusOK, saved)
-}
-
 // handleGetNetwork 返回网络代理设置。
 func (s *Server) handleGetNetwork(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, s.settings.GetNetworkConfig(r.Context()))

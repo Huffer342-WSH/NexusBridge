@@ -32,18 +32,15 @@ const (
 )
 
 type Config struct {
-	RuntimeConfigPath string             `json:"-"`
-	Server            ServerConfig       `json:"server"`
-	Storage           StorageConfig      `json:"storage"`
-	SitesDir          string             `json:"sites_dir"`
-	Logging           LoggingConfig      `json:"logging"`
-	Auth              AuthConfig         `json:"auth"`
-	QBittorrent       QBittorrentConfig  `json:"qbittorrent"`
-	LLM               LLMConfig          `json:"llm"`
-	Network           NetworkConfig      `json:"network"`
-	MediaLibrary      MediaLibraryConfig `json:"media_library"`
+	RuntimeConfigPath string               `json:"-"`
+	Server            ServerConfig         `json:"server"`
+	Storage           StorageConfig        `json:"storage"`
+	SitesDir          string               `json:"sites_dir"`
+	Logging           LoggingConfig        `json:"logging"`
+	Auth              AuthConfig           `json:"auth"`
+	QBittorrent       QBittorrentConfig    `json:"qbittorrent"`
+	Network           NetworkConfig        `json:"network"`
 	VideoThumbnail    VideoThumbnailConfig `json:"video_thumbnail"`
-	Rules             []RuleConfig       `json:"rules"`
 }
 
 type ServerConfig struct {
@@ -92,12 +89,6 @@ type QBittorrentConfig struct {
 	DisconnectedSyncIntervalSeconds int      `json:"disconnected_sync_interval_seconds"`
 }
 
-type LLMConfig struct {
-	BaseURL string `json:"base_url"`
-	APIKey  string `json:"api_key"`
-	Model   string `json:"model"`
-}
-
 // NetworkConfig 描述全部出站 HTTP 请求使用的代理方式。
 type NetworkConfig struct {
 	Mode     string `json:"mode"`
@@ -105,36 +96,9 @@ type NetworkConfig struct {
 	NoProxy  string `json:"no_proxy"`
 }
 
-type MediaLibraryConfig struct {
-	Root   string `json:"root"`
-	DryRun bool   `json:"dry_run"`
-}
-
 // VideoThumbnailConfig 描述按需视频缩略图使用的 FFmpeg 可执行文件。
 type VideoThumbnailConfig struct {
 	FFmpegPath string `json:"ffmpeg_path"`
-}
-
-type RuleConfig struct {
-	Name                   string   `json:"name"`
-	SiteIDs                []string `json:"site_ids"`
-	SiteCategories         []string `json:"site_categories"`
-	SiteTags               []string `json:"site_tags"`
-	SubtitleTags           []string `json:"subtitle_tags"`
-	TitleExpression        string   `json:"title_expression"`
-	Promotions             []string `json:"promotions"`
-	MinSize                int64    `json:"min_size"`
-	MaxSize                int64    `json:"max_size"`
-	MinSeeders             int      `json:"min_seeders"`
-	MaxSeeders             int      `json:"max_seeders"`
-	MinLeechers            int      `json:"min_leechers"`
-	MaxLeechers            int      `json:"max_leechers"`
-	MinSnatches            int      `json:"min_snatches"`
-	MaxSnatches            int      `json:"max_snatches"`
-	PublishedWithinMinutes int      `json:"published_within_minutes"`
-	SortBy                 string   `json:"sort_by"`
-	SortDirection          string   `json:"sort_direction"`
-	Action                 string   `json:"action"`
 }
 
 func Default() Config {
@@ -166,7 +130,6 @@ func Default() Config {
 			DisconnectedSyncIntervalSeconds: defaultQBDisconnectedSyncIntervalSeconds,
 		},
 		Network: NetworkConfig{Mode: network.ProxyModeSystem, NoProxy: network.DefaultNoProxy},
-		Rules:   []RuleConfig{},
 	}
 }
 
@@ -303,20 +266,6 @@ func applyDefaults(cfg *Config) {
 		cfg.QBittorrent.UserID = cfg.QBittorrent.Username
 	}
 	cfg.QBittorrent = NormalizeQBittorrentConfig(cfg.QBittorrent)
-	if cfg.Rules == nil {
-		cfg.Rules = []RuleConfig{}
-	}
-	for i := range cfg.Rules {
-		if cfg.Rules[i].Action == "" {
-			cfg.Rules[i].Action = "download"
-		}
-		if cfg.Rules[i].SortBy == "" {
-			cfg.Rules[i].SortBy = "source_order"
-		}
-		if cfg.Rules[i].SortDirection == "" {
-			cfg.Rules[i].SortDirection = "asc"
-		}
-	}
 }
 
 // NormalizeQBittorrentConfig 补齐并约束 qB 前端增量同步设置。
@@ -391,56 +340,8 @@ func (cfg Config) Validate() error {
 	default:
 		return fmt.Errorf("qbittorrent.auth_mode must be uid or api_key")
 	}
-	if cfg.LLM.BaseURL != "" {
-		if _, err := url.ParseRequestURI(cfg.LLM.BaseURL); err != nil {
-			return fmt.Errorf("llm.base_url is invalid: %w", err)
-		}
-	}
 	if err := network.ValidateProxyConfig(cfg.Network.Mode, cfg.Network.ProxyURL); err != nil {
 		return err
-	}
-	seenRules := map[string]struct{}{}
-	for _, rule := range cfg.Rules {
-		name := strings.TrimSpace(rule.Name)
-		if name == "" {
-			return errors.New("rule name is required")
-		}
-		key := strings.ToLower(name)
-		if _, ok := seenRules[key]; ok {
-			return fmt.Errorf("duplicate rule name %q", name)
-		}
-		seenRules[key] = struct{}{}
-		if len(rule.SiteCategories)+len(rule.SiteTags)+len(rule.SubtitleTags)+len(rule.Promotions) > 0 && len(rule.SiteIDs) != 1 {
-			return fmt.Errorf("rule %q site-specific filters require exactly one site_id", name)
-		}
-		if rule.Action != "" && rule.Action != "download" {
-			return fmt.Errorf("rule %q action must be download", name)
-		}
-		switch rule.SortBy {
-		case "", "source_order", "published_at", "size_bytes", "seeders", "leechers", "snatches":
-		default:
-			return fmt.Errorf("rule %q sort_by is unsupported", name)
-		}
-		if rule.SortDirection != "" && rule.SortDirection != "asc" && rule.SortDirection != "desc" {
-			return fmt.Errorf("rule %q sort_direction must be asc or desc", name)
-		}
-		if rule.MinSize < 0 || rule.MaxSize < 0 || rule.MinSeeders < 0 || rule.MaxSeeders < 0 ||
-			rule.MinLeechers < 0 || rule.MaxLeechers < 0 || rule.MinSnatches < 0 || rule.MaxSnatches < 0 ||
-			rule.PublishedWithinMinutes < 0 {
-			return fmt.Errorf("rule %q numeric filters must be non-negative", name)
-		}
-		if rule.MaxSize > 0 && rule.MinSize > rule.MaxSize {
-			return fmt.Errorf("rule %q min_size must not exceed max_size", name)
-		}
-		if rule.MaxSeeders > 0 && rule.MinSeeders > rule.MaxSeeders {
-			return fmt.Errorf("rule %q min_seeders must not exceed max_seeders", name)
-		}
-		if rule.MaxLeechers > 0 && rule.MinLeechers > rule.MaxLeechers {
-			return fmt.Errorf("rule %q min_leechers must not exceed max_leechers", name)
-		}
-		if rule.MaxSnatches > 0 && rule.MinSnatches > rule.MaxSnatches {
-			return fmt.Errorf("rule %q min_snatches must not exceed max_snatches", name)
-		}
 	}
 
 	return nil

@@ -116,3 +116,27 @@ func (s *Server) handleSaveSiteAttendance(w http.ResponseWriter, r *http.Request
 	}
 	writeJSON(w, http.StatusOK, saved)
 }
+
+func (s *Server) handleGetSiteSchedule(w http.ResponseWriter, r *http.Request) {
+	schedule, err := s.fetcher.GetSiteSchedule(r.Context(), chi.URLParam(r, "site_id"))
+	if err != nil {
+		writeError(w, http.StatusBadRequest, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, schedule)
+}
+
+func (s *Server) handleSaveSiteSchedule(w http.ResponseWriter, r *http.Request) {
+	var schedule core.SiteSchedule
+	if err := json.NewDecoder(r.Body).Decode(&schedule); err != nil {
+		writeError(w, http.StatusBadRequest, err)
+		return
+	}
+	schedule.SiteID = chi.URLParam(r, "site_id")
+	saved, err := s.fetcher.SaveSiteSchedule(r.Context(), schedule)
+	if err != nil {
+		writeError(w, http.StatusBadRequest, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, saved)
+}

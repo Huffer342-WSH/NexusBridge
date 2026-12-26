@@ -6,7 +6,19 @@ import (
 	"time"
 )
 
-// SaveSiteSchedule 新增或更新站点调度配置。
+// SiteScheduleRecord 表示单个站点的周期抓取配置和最近状态。
+type SiteScheduleRecord struct {
+	SiteID          string
+	Enabled         bool
+	IntervalMinutes int
+	LastRunAt       time.Time
+	NextRunAt       time.Time
+	LastError       string
+	CreatedAt       time.Time
+	UpdatedAt       time.Time
+}
+
+// SaveSiteSchedule 更新扫描开关和周期，保留已完成扫描的时间与错误。
 func (s *SQLiteStore) SaveSiteSchedule(ctx context.Context, record SiteScheduleRecord) error {
 	if record.IntervalMinutes <= 0 {
 		record.IntervalMinutes = 15
@@ -19,9 +31,7 @@ VALUES (?, ?, ?, ?, ?, ?, CURRENT_TIMESTAMP, CURRENT_TIMESTAMP)
 ON CONFLICT(site_id) DO UPDATE SET
 	enabled = excluded.enabled,
 	interval_minutes = excluded.interval_minutes,
-	last_run_at = excluded.last_run_at,
 	next_run_at = excluded.next_run_at,
-	last_error = excluded.last_error,
 	updated_at = CURRENT_TIMESTAMP
 `, record.SiteID, boolInt(record.Enabled), record.IntervalMinutes, formatDBTime(record.LastRunAt),
 		formatDBTime(record.NextRunAt), record.LastError)
@@ -82,10 +92,29 @@ WHERE site_id = ? AND enabled = 1 AND (next_run_at = '' OR next_run_at <= ?)
 func (s *SQLiteStore) UpdateSiteScheduleResult(ctx context.Context, siteID string, lastRunAt, nextRunAt time.Time, lastError string) error {
 	_, err := s.execWriteContext(ctx, `
 UPDATE site_schedules
-SET last_run_at = ?, next_run_at = ?, last_error = ?, updated_at = CURRENT_TIMESTAMP
+SET last_run_at = ?, next_run_at = CASE WHEN enabled = 1 THEN ? ELSE '' END, last_error = ?, updated_at = CURRENT_TIMESTAMP
 WHERE site_id = ?
 `, formatDBTime(lastRunAt), formatDBTime(nextRunAt), lastError, siteID)
 	return err
 }
 
-// CreateSubscriptionCandidateIfAbsent 仅在种子尚未被任何订阅占用时创建候选。
+const siteScheduleSelect = `
+SELECT site_id, enabled, interval_minutes, last_run_at, next_run_at, last_error, created_at, updated_at
+FROM site_schedules`
+
+func scanSiteSchedule(scanner rowScanner) (SiteScheduleRecord, error) {
+	var record SiteScheduleRecord
+	var enabled int
+	var lastRunAt, nextRunAt, createdAt, updatedAt string
+	err := scanner.Scan(&record.SiteID, &enabled, &record.IntervalMinutes, &lastRunAt, &nextRunAt,
+		&record.LastError, &createdAt, &updatedAt)
+	if err != nil {
+		return SiteScheduleRecord{}, err
+	}
+	record.Enabled = enabled != 0
+	record.LastRunAt = parseDBTime(lastRunAt)
+	record.NextRunAt = parseDBTime(nextRunAt)
+	record.CreatedAt = parseDBTime(createdAt)
+	record.UpdatedAt = parseDBTime(updatedAt)
+	return record, nil
+}

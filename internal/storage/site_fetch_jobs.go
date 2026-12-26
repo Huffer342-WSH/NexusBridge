@@ -19,8 +19,6 @@ type SiteFetchJobRecord struct {
 	FetchedCount   int
 	InsertedCount  int
 	ChangedCount   int
-	MatchedCount   int
-	SentCount      int
 	FilesSaved     int
 	FilesFailed    int
 	StopReason     string
@@ -36,9 +34,9 @@ func (s *SQLiteStore) SaveSiteFetchJob(ctx context.Context, record SiteFetchJobR
 	_, err := s.execWriteContext(ctx, `
 INSERT INTO site_fetch_jobs (
 	id, site_id, trigger, mode, requested_pages, status, current_page, pages_fetched,
-	fetched_count, inserted_count, changed_count, matched_count, sent_count, files_saved, files_failed,
+	fetched_count, inserted_count, changed_count, files_saved, files_failed,
 	stop_reason, error, started_at, finished_at, created_at, updated_at
-) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?,
+) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?,
 	COALESCE(NULLIF(?, ''), CURRENT_TIMESTAMP), CURRENT_TIMESTAMP)
 ON CONFLICT(id) DO UPDATE SET
 	trigger = excluded.trigger,
@@ -50,8 +48,6 @@ ON CONFLICT(id) DO UPDATE SET
 	fetched_count = excluded.fetched_count,
 	inserted_count = excluded.inserted_count,
 	changed_count = excluded.changed_count,
-	matched_count = excluded.matched_count,
-	sent_count = excluded.sent_count,
 	files_saved = excluded.files_saved,
 	files_failed = excluded.files_failed,
 	stop_reason = excluded.stop_reason,
@@ -61,7 +57,7 @@ ON CONFLICT(id) DO UPDATE SET
 	updated_at = CURRENT_TIMESTAMP
 `, record.ID, record.SiteID, record.Trigger, record.Mode, record.RequestedPages, record.Status,
 		record.CurrentPage, record.PagesFetched, record.FetchedCount, record.InsertedCount, record.ChangedCount,
-		record.MatchedCount, record.SentCount, record.FilesSaved, record.FilesFailed, record.StopReason, record.Error,
+		record.FilesSaved, record.FilesFailed, record.StopReason, record.Error,
 		formatDBTime(record.StartedAt), formatDBTime(record.FinishedAt), formatDBTime(record.CreatedAt))
 	return err
 }
@@ -131,7 +127,7 @@ WHERE site_id = ? AND status NOT IN ('queued', 'running') AND id NOT IN (
 
 const siteFetchJobSelect = `
 SELECT id, site_id, trigger, mode, requested_pages, status, current_page, pages_fetched,
-	fetched_count, inserted_count, changed_count, matched_count, sent_count, files_saved, files_failed,
+	fetched_count, inserted_count, changed_count, files_saved, files_failed,
 	stop_reason, error, started_at, finished_at, created_at, updated_at
 FROM site_fetch_jobs`
 
@@ -144,7 +140,7 @@ func scanSiteFetchJob(scanner siteFetchJobScanner) (SiteFetchJobRecord, error) {
 	var startedAt, finishedAt, createdAt, updatedAt string
 	err := scanner.Scan(&record.ID, &record.SiteID, &record.Trigger, &record.Mode, &record.RequestedPages,
 		&record.Status, &record.CurrentPage, &record.PagesFetched, &record.FetchedCount, &record.InsertedCount,
-		&record.ChangedCount, &record.MatchedCount, &record.SentCount, &record.FilesSaved, &record.FilesFailed,
+		&record.ChangedCount, &record.FilesSaved, &record.FilesFailed,
 		&record.StopReason, &record.Error, &startedAt, &finishedAt, &createdAt, &updatedAt)
 	if err != nil {
 		return SiteFetchJobRecord{}, err

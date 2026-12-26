@@ -6,7 +6,7 @@
 		"0000": {
 			"ProductVersion": "0.1.0",
 			"CompanyName": "NexusBridge",
-			"FileDescription": "NexusPHP torrent search, qBittorrent sync and media organizer",
+			"FileDescription": "Media manager with NexusPHP and qBittorrent integration",
 			"LegalCopyright": "Copyright 2026 NexusBridge",
 			"ProductName": "NexusBridge Desktop",
 			"Comments": "NexusBridge Desktop"

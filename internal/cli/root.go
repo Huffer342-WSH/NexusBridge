@@ -33,9 +33,7 @@ func NewRootCommand() *cobra.Command {
 	cmd.AddCommand(newServeCommand(opts))
 	cmd.AddCommand(newConfigCommand(opts))
 	cmd.AddCommand(newFetchCommand(opts))
-	cmd.AddCommand(newRSSCommand())
 	cmd.AddCommand(newQBCommand(opts))
-	cmd.AddCommand(newOrganizeCommand(opts))
 	return cmd
 }
 
@@ -94,7 +92,7 @@ func newConfigCommand(opts *options) *cobra.Command {
 func newFetchCommand(opts *options) *cobra.Command {
 	return &cobra.Command{
 		Use:   "fetch <site>",
-		Short: "Fetch torrents and run enabled subscriptions for a configured site",
+		Short: "Refresh the torrent catalog for a configured site",
 		Args:  cobra.ExactArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			cfg, cleanup, err := loadConfigAndSetupLogging(opts)
@@ -111,19 +109,8 @@ func newFetchCommand(opts *options) *cobra.Command {
 			if err != nil {
 				return err
 			}
-			fmt.Fprintf(cmd.OutOrStdout(), "fetch %s: %s fetched=%d inserted=%d changed=%d matched=%d sent=%d\n",
-				result.SiteID, result.Status, result.Fetched, result.Inserted, result.Changed, result.Matched, result.DownloadSent)
-			return nil
-		},
-	}
-}
-
-func newRSSCommand() *cobra.Command {
-	return &cobra.Command{
-		Use:   "rss",
-		Short: "Inspect RSS feed configuration",
-		RunE: func(cmd *cobra.Command, args []string) error {
-			fmt.Fprintln(cmd.OutOrStdout(), "rss is not implemented yet")
+			fmt.Fprintf(cmd.OutOrStdout(), "fetch %s: %s fetched=%d inserted=%d changed=%d\n",
+				result.SiteID, result.Status, result.Fetched, result.Inserted, result.Changed)
 			return nil
 		},
 	}
@@ -158,7 +145,7 @@ func newQBCommand(opts *options) *cobra.Command {
 	})
 	cmd.AddCommand(&cobra.Command{
 		Use:   "sync",
-		Short: "Sync qBittorrent completed torrents and create organize tasks",
+		Short: "Sync qBittorrent status with the media catalog",
 		RunE: func(cmd *cobra.Command, args []string) error {
 			cfg, cleanup, err := loadConfigAndSetupLogging(opts)
 			if err != nil {
@@ -174,37 +161,7 @@ func newQBCommand(opts *options) *cobra.Command {
 			if err != nil {
 				return err
 			}
-			fmt.Fprintf(cmd.OutOrStdout(), "qb sync completed=%d organize_created=%d\n", result.Completed, result.OrganizeCreated)
-			return nil
-		},
-	})
-	return cmd
-}
-
-func newOrganizeCommand(opts *options) *cobra.Command {
-	cmd := &cobra.Command{
-		Use:   "organize",
-		Short: "Organize completed downloads into media library",
-	}
-	cmd.AddCommand(&cobra.Command{
-		Use:   "pending",
-		Short: "Process pending organize tasks",
-		RunE: func(cmd *cobra.Command, args []string) error {
-			cfg, cleanup, err := loadConfigAndSetupLogging(opts)
-			if err != nil {
-				return err
-			}
-			defer cleanup()
-			app, err := core.NewApp(cmd.Context(), cfg)
-			if err != nil {
-				return err
-			}
-			defer app.Close()
-			result, err := app.OrganizePending(cmd.Context())
-			if err != nil {
-				return err
-			}
-			fmt.Fprintf(cmd.OutOrStdout(), "organize processed=%d failed=%d dry_run=%t\n", result.Processed, result.Failed, result.DryRun)
+			fmt.Fprintf(cmd.OutOrStdout(), "qb sync matched=%d updated=%d removed=%d\n", result.TorrentMatched, result.TorrentUpdated, result.TorrentRemoved)
 			return nil
 		},
 	})

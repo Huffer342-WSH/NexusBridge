@@ -82,9 +82,6 @@ type QBTorrentStatus struct {
 	Source        string    `json:"source"`
 	Error         string    `json:"error,omitempty"`
 	FetchedAt     time.Time `json:"fetched_at"`
-	TaskID        string    `json:"task_id,omitempty"`
-	TaskStatus    string    `json:"task_status,omitempty"`
-	RuleName      string    `json:"rule_name,omitempty"`
 	Hash          string    `json:"hash,omitempty"`
 	Name          string    `json:"name,omitempty"`
 	State         string    `json:"state,omitempty"`

@@ -662,3 +662,39 @@ func (s *Server) handleManageQBTorrent(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusAccepted, map[string]bool{"accepted": true})
 	}
 }
+
+// handlePreviewTorrentDownload 返回手动下载前的 原始标题与文件清单。
+func (s *Server) handlePreviewTorrentDownload(w http.ResponseWriter, r *http.Request) {
+	request := core.ManualDownloadRequest{
+		SiteID:    chi.URLParam(r, "site_id"),
+		TorrentID: chi.URLParam(r, "torrent_id"),
+	}
+	preview, err := s.qb.PreviewTorrentDownload(r.Context(), request)
+	if err != nil {
+		writeError(w, http.StatusBadRequest, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, preview)
+}
+
+// handleSendTorrentDownload 发送单个种子到 qBittorrent。
+func (s *Server) handleSendTorrentDownload(w http.ResponseWriter, r *http.Request) {
+	request := core.ManualDownloadRequest{
+		SiteID:    chi.URLParam(r, "site_id"),
+		TorrentID: chi.URLParam(r, "torrent_id"),
+	}
+	if r.Body != nil {
+		if err := json.NewDecoder(r.Body).Decode(&request); err != nil && err != io.EOF {
+			writeError(w, http.StatusBadRequest, err)
+			return
+		}
+		request.SiteID = chi.URLParam(r, "site_id")
+		request.TorrentID = chi.URLParam(r, "torrent_id")
+	}
+	result, err := s.qb.SendTorrentDownload(r.Context(), request)
+	if err != nil {
+		writeError(w, http.StatusBadRequest, err)
+		return
+	}
+	writeJSON(w, http.StatusAccepted, result)
+}

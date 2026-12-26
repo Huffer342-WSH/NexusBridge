@@ -121,9 +121,6 @@ export type QBTorrentStatus = {
   source: string;
   error?: string;
   fetched_at: string;
-  task_id?: string;
-  task_status?: string;
-  rule_name?: string;
   hash?: string;
   name?: string;
   state?: string;
@@ -142,11 +139,6 @@ export type QBTorrentStatus = {
 };
 
 export type QBSyncResult = {
-  completed: number;
-  organize_created: number;
-  checked?: number;
-  linked?: number;
-  missing?: number;
   torrent_matched?: number;
   torrent_updated?: number;
   torrent_removed?: number;
@@ -183,12 +175,6 @@ export type QBittorrentConfig = {
   disconnected_sync_interval_seconds: number;
 };
 
-export type LLMConfig = {
-  base_url: string;
-  api_key: string;
-  model: string;
-};
-
 export type NetworkConfig = {
   mode: 'system' | 'manual' | 'direct';
   proxy_url: string;
@@ -216,8 +202,6 @@ export type SiteFetchJob = {
   fetched: number;
   inserted: number;
   changed: number;
-  matched: number;
-  download_sent: number;
   torrent_files_saved: number;
   torrent_files_failed: number;
   stop_reason?: string;
@@ -449,143 +433,25 @@ export type QBFile = {
 export type QBFileList = { hash: string; name: string; state: string; files: QBFile[] };
 export type QBFileChange = Pick<QBFile, 'index' | 'name' | 'size'> & { priority?: number };
 export type QBFileAction = 'priority' | 'delete' | 'download' | 'redownload';
+export type DownloadSelection = {
+  info_hash: string;
+  files: QBFileChange[];
+  paused: boolean;
+  save_path: string;
+  category: string;
+};
+
 export type DownloadPreview = {
+  files: QBFile[];
+  info_hash: string;
   site_id: string;
   torrent_id: string;
   original_title: string;
-  formatted_title: string;
-  download_url: string;
-  llm_response?: string;
 };
 
-export type DownloadTask = {
-  id: string;
-  site_id: string;
-  torrent_id: string;
-  status: string;
-  torrent_title: string;
-  download_url: string;
-  rule_name: string;
-  subscription_id?: string;
-  trigger?: string;
-  qb_hash?: string;
-  content_path?: string;
-  category?: string;
-  save_path?: string;
-  tags?: string[];
-  rename?: string;
-  paused: boolean;
-  reason_code?: string;
-  attempt_count: number;
-  retry_count: number;
-  last_attempt_at?: string;
-  sent_at?: string;
-  error?: string;
-  created_at: string;
-  updated_at: string;
-};
-
-export type OrganizeTask = {
-  id: string;
-  download_task_id: string;
-  status: string;
-  title: string;
-  source_path: string;
-  relative_dir?: string;
-  filename?: string;
-  target_path?: string;
-  llm_response?: string;
-  confidence?: number;
-  error?: string;
-  created_at?: string;
-  updated_at?: string;
-};
-
-export type RuleSortField = 'source_order' | 'published_at' | 'size_bytes' | 'seeders' | 'leechers' | 'snatches';
-
-/** 可复用于预览、订阅和手动批量下载的数据库筛选规则。 */
-export type FilterRule = {
-  name: string;
-  site_ids: string[];
-  site_categories: string[];
-  site_tags: string[];
-  subtitle_tags: string[];
-  title_expression: string;
-  promotions: string[];
-  min_size: number;
-  max_size: number;
-  min_seeders: number;
-  max_seeders: number;
-  min_leechers: number;
-  max_leechers: number;
-  min_snatches: number;
-  max_snatches: number;
-  published_within_minutes: number;
-  sort_by: RuleSortField | string;
-  sort_direction: 'asc' | 'desc' | string;
-  action: string;
-};
-
-export type RuleReason = {
-  code: string;
-  field?: string;
-  message: string;
-};
-
-export type RulePreviewRequest = {
-  rule: FilterRule;
-  site_id?: string;
-  limit?: number;
-  offset?: number;
-};
-
-export type RulePreviewItem = {
-  torrent: Torrent;
-  matched: boolean;
-  reasons: RuleReason[];
-  qb_state: 'added' | 'not_added' | 'unknown' | string;
-};
-
-export type RulePreviewResult = {
-  evaluated: number;
-  matched: number;
-  items: RulePreviewItem[];
-  truncated: boolean;
-};
-
-export type RuleSelectOption = {
-  value: string;
-  label: string;
-};
-
-export type RuleFilterOptions = {
-  site_id: string;
-  site_categories: RuleSelectOption[];
-  site_tags: RuleSelectOption[];
-  subtitle_tags: RuleSelectOption[];
-  promotions: RuleSelectOption[];
-};
-
-export type DownloadOptions = {
-  qb_category: string;
-  save_path_template: string;
-  qb_tags: string[];
-  filename_template: string;
-  paused: boolean;
-  max_concurrent: number;
-  daily_limit: number;
-};
-
-export type Subscription = {
-  id: string;
-  name: string;
-  enabled: boolean;
-  rule_name: string;
-  site_ids: string[];
-  priority: number;
-  download: DownloadOptions;
-  created_at?: string;
-  updated_at?: string;
+export type DownloadResult = {
+  status: 'sent' | 'exists';
+  qb_hash: string;
 };
 
 export type SiteSchedule = {
@@ -602,69 +468,6 @@ export type SiteScheduleInput = Pick<SiteSchedule, 'enabled' | 'interval_seconds
 
 export type DeletedResult = {
   deleted: boolean;
-};
-
-export type TorrentKey = {
-  site_id: string;
-  torrent_id: string;
-};
-
-export type DownloadPlan = {
-  category: string;
-  save_path: string;
-  tags: string[];
-  rename: string;
-  original_name?: string;
-  paused: boolean;
-  auto_tmm?: boolean;
-  reasons: RuleReason[];
-};
-
-export type SubscriptionPreviewItem = {
-  torrent: Torrent;
-  matched: boolean;
-  eligible: boolean;
-  reasons: RuleReason[];
-  plan: DownloadPlan;
-};
-
-export type SubscriptionPreview = {
-  subscription_id: string;
-  evaluated: number;
-  matched: number;
-  eligible: number;
-  items: SubscriptionPreviewItem[];
-};
-
-export type SubscriptionCandidate = {
-  site_id: string;
-  torrent_id: string;
-  subscription_id: string;
-  rule_name: string;
-  status: 'unread' | 'processing' | 'processed' | 'failed' | string;
-  source_order: number;
-  reason_code?: string;
-  created_at: string;
-  updated_at: string;
-};
-
-export type SubscriptionRun = {
-  id: string;
-  subscription_id?: string;
-  site_id?: string;
-  trigger: 'manual' | 'homepage' | 'scheduled' | 'manual-batch' | string;
-  status: string;
-  fetched: number;
-  inserted: number;
-  matched: number;
-  attempted: number;
-  sent: number;
-  exists: number;
-  failed: number;
-  skipped: number;
-  error?: string;
-  started_at: string;
-  finished_at?: string;
 };
 
 export type QBCategory = {
@@ -859,22 +662,4 @@ export type RecoveryBatchResult = {
   failed: number;
   skipped: number;
   items: RecoveryBatchItemResult[];
-};
-
-type BatchDownloadSelection = { torrents: TorrentKey[] };
-
-export type BatchDownloadRequest = BatchDownloadSelection &
-  ({ subscription_id: string; options?: never } | { subscription_id?: never; options: DownloadOptions });
-
-export type BatchDownloadPreview = {
-  items: SubscriptionPreviewItem[];
-};
-
-export type BatchDownloadResult = {
-  attempted: number;
-  sent: number;
-  exists: number;
-  failed: number;
-  skipped: number;
-  tasks: DownloadTask[];
 };

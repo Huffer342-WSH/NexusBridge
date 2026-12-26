@@ -21,7 +21,7 @@ type AutomationTicker interface {
 	Stop()
 }
 
-// AutomationClock 为订阅调度器提供当前时间和周期信号。
+// AutomationClock 为站点调度器提供当前时间和周期信号。
 type AutomationClock interface {
 	Now() time.Time
 	NewTicker(time.Duration) AutomationTicker
@@ -97,18 +97,6 @@ func (a *App) siteMutex(siteID string) *contextMutex {
 	if !ok {
 		lock = newContextMutex()
 		a.siteLocks[siteID] = lock
-	}
-	return lock
-}
-
-// subscriptionMutex 返回指定订阅共用的配额与候选领取锁。
-func (a *App) subscriptionMutex(subscriptionID string) *contextMutex {
-	a.subscriptionLockMu.Lock()
-	defer a.subscriptionLockMu.Unlock()
-	lock, ok := a.subscriptionLocks[subscriptionID]
-	if !ok {
-		lock = newContextMutex()
-		a.subscriptionLocks[subscriptionID] = lock
 	}
 	return lock
 }
@@ -244,7 +232,7 @@ func (a *App) runDueSiteSchedules(ctx context.Context, clock AutomationClock, no
 			continue
 		}
 
-		_, runErr := a.runSiteSubscriptions(ctx, schedule.SiteID, "scheduled")
+		_, runErr := a.runTrackedSiteFetch(ctx, schedule.SiteID, "scheduled", SiteFetchRequest{Mode: "incremental"})
 		if ctx.Err() != nil {
 			return
 		}

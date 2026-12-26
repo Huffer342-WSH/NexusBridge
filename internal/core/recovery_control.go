@@ -8,7 +8,6 @@ import (
 	"time"
 
 	"nexusbridge/internal/qbittorrent"
-	"nexusbridge/internal/storage"
 )
 
 // ControlRecoveryTorrent 控制恢复任务对应的 qBittorrent 种子状态。
@@ -39,7 +38,7 @@ func (a *App) ControlRecoveryTorrent(ctx context.Context, hash, action string) (
 			return RecoveryActionResult{}, err
 		}
 		if found {
-			status := statusFromQBTorrent(torrent, storage.DownloadTaskRecord{}, "recovery_action", time.Now())
+			status := statusFromQBTorrent(torrent, "recovery_action", time.Now())
 			result.QBStatus = &status
 		}
 	case "delete":

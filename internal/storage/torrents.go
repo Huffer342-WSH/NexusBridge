@@ -5,7 +5,6 @@ import (
 	"database/sql"
 	"encoding/json"
 	"fmt"
-	"sort"
 	"strconv"
 	"strings"
 	"time"
@@ -236,14 +235,6 @@ ON CONFLICT(site_id, torrent_id) DO UPDATE SET
 		if err != nil {
 			return result, fmt.Errorf("upsert torrent: %w", err)
 		}
-		if !exists {
-			if _, err := tx.ExecContext(ctx, `
-INSERT OR IGNORE INTO subscription_ingest_queue (site_id, torrent_id, source_order, created_at)
-VALUES (?, ?, ?, CURRENT_TIMESTAMP)
-`, record.SiteID, record.TorrentID, record.SourceOrder); err != nil {
-				return result, fmt.Errorf("queue inserted torrent for subscription matching: %w", err)
-			}
-		}
 	}
 
 	if err := tx.Commit(); err != nil {
@@ -390,58 +381,6 @@ func (s *SQLiteStore) ListTorrentPage(ctx context.Context, query TorrentListQuer
 		return nil, 0, err
 	}
 	return items, total, nil
-}
-
-// ListRuleFacets 汇总指定站点已抓取种子的分类和两类标签。
-func (s *SQLiteStore) ListRuleFacets(ctx context.Context, siteID string) (RuleFacetRecord, error) {
-	rows, err := s.db.QueryContext(ctx, `
-SELECT category, tags_json, tag_ids_json
-FROM torrents
-WHERE site_id = ?
-`, siteID)
-	if err != nil {
-		return RuleFacetRecord{}, err
-	}
-	defer rows.Close()
-	categories := map[string]string{}
-	siteTags := map[string]string{}
-	subtitleTags := map[string]string{}
-	add := func(values map[string]string, value string) {
-		value = strings.TrimSpace(value)
-		if value != "" {
-			values[strings.ToLower(value)] = value
-		}
-	}
-	for rows.Next() {
-		var category, tagsJSON, tagIDsJSON string
-		if err := rows.Scan(&category, &tagsJSON, &tagIDsJSON); err != nil {
-			return RuleFacetRecord{}, err
-		}
-		add(categories, category)
-		var tags, tagIDs []string
-		_ = json.Unmarshal([]byte(tagsJSON), &tags)
-		_ = json.Unmarshal([]byte(tagIDsJSON), &tagIDs)
-		for _, value := range tags {
-			add(subtitleTags, value)
-		}
-		for _, value := range tagIDs {
-			add(siteTags, value)
-		}
-	}
-	if err := rows.Err(); err != nil {
-		return RuleFacetRecord{}, err
-	}
-	toSorted := func(values map[string]string) []string {
-		result := make([]string, 0, len(values))
-		for _, value := range values {
-			result = append(result, value)
-		}
-		sort.Slice(result, func(i, j int) bool { return strings.ToLower(result[i]) < strings.ToLower(result[j]) })
-		return result
-	}
-	return RuleFacetRecord{
-		SiteCategories: toSorted(categories), SiteTags: toSorted(siteTags), SubtitleTags: toSorted(subtitleTags),
-	}, nil
 }
 
 // GetTorrent 按站点和种子 ID 读取单条种子。

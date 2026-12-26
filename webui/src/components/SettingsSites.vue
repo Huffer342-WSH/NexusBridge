@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import SiteScanSchedule from './SiteScanSchedule.vue';
 import { Clock3, KeyRound, RefreshCw, Save } from '@lucide/vue';
 import { computed, ref, watch } from 'vue';
 import {
@@ -104,7 +105,7 @@ function formatTime(value?: string) {
     <NCard :bordered="false">
       <div>
         <h2>站点设置</h2>
-        <p class="muted">管理站点凭据和分页扫描。任何列表抓取都会匹配启用的订阅，并可能向 qBittorrent 添加任务。</p>
+        <p class="muted">管理站点凭据、扫描和签到。扫描只更新媒体目录和种子文件，下载需手动确认。</p>
       </div>
     </NCard>
 
@@ -191,8 +192,8 @@ function formatTime(value?: string) {
                 {{ jobsBySite.get(site.id)!.pages_fetched }} 页</span
               >
               <span
-                >新增 {{ jobsBySite.get(site.id)!.inserted }} · 匹配 {{ jobsBySite.get(site.id)!.matched }} · 发送
-                {{ jobsBySite.get(site.id)!.download_sent }}</span
+                >抓取 {{ jobsBySite.get(site.id)!.fetched }} · 新增 {{ jobsBySite.get(site.id)!.inserted }} · 更新
+                {{ jobsBySite.get(site.id)!.changed }}</span
               >
               <span v-if="jobsBySite.get(site.id)!.stop_reason"
                 >停止原因：{{ jobsBySite.get(site.id)!.stop_reason }}</span
@@ -202,6 +203,8 @@ function formatTime(value?: string) {
           </NAlert>
         </NForm>
 
+        <NDivider />
+        <SiteScanSchedule :site-id="site.id" />
         <NDivider />
         <section v-if="attendances[site.id]" class="attendance-settings">
           <div class="attendance-heading">

@@ -58,19 +58,26 @@ type SiteAttendance struct {
 	UpdatedAt *time.Time `json:"updated_at,omitempty"`
 }
 
-// Torrent 表示一个站点种子的持久化媒体视图。
+// SiteSchedule 描述站点自动检索周期。
+type SiteSchedule struct {
+	SiteID          string     `json:"site_id"`
+	Enabled         bool       `json:"enabled"`
+	IntervalSeconds int        `json:"interval_seconds"`
+	LastRunAt       *time.Time `json:"last_run_at,omitempty"`
+	NextRunAt       *time.Time `json:"next_run_at,omitempty"`
+	LastError       string     `json:"last_error,omitempty"`
+	UpdatedAt       time.Time  `json:"updated_at,omitempty"`
+}
 
 // FetchResult 汇总一次同步站点抓取的处理结果。
 type FetchResult struct {
-	SiteID       string `json:"site_id"`
-	Status       string `json:"status"`
-	Fetched      int    `json:"fetched"`
-	Inserted     int    `json:"inserted"`
-	Changed      int    `json:"changed"`
-	Matched      int    `json:"matched,omitempty"`
-	DownloadSent int    `json:"download_sent,omitempty"`
-	FilesSaved   int    `json:"torrent_files_saved,omitempty"`
-	FilesFailed  int    `json:"torrent_files_failed,omitempty"`
+	SiteID      string `json:"site_id"`
+	Status      string `json:"status"`
+	Fetched     int    `json:"fetched"`
+	Inserted    int    `json:"inserted"`
+	Changed     int    `json:"changed"`
+	FilesSaved  int    `json:"torrent_files_saved,omitempty"`
+	FilesFailed int    `json:"torrent_files_failed,omitempty"`
 }
 
 // FetchSettings 描述所有站点共享的分页扫描限制。
@@ -84,7 +91,7 @@ type SiteFetchRequest struct {
 	Pages int    `json:"pages,omitempty"`
 }
 
-// SiteFetchJob 表示站点列表扫描及其订阅执行进度。
+// SiteFetchJob 表示站点列表扫描进度。
 type SiteFetchJob struct {
 	ID             string     `json:"id"`
 	SiteID         string     `json:"site_id"`
@@ -97,8 +104,6 @@ type SiteFetchJob struct {
 	Fetched        int        `json:"fetched"`
 	Inserted       int        `json:"inserted"`
 	Changed        int        `json:"changed"`
-	Matched        int        `json:"matched"`
-	DownloadSent   int        `json:"download_sent"`
 	FilesSaved     int        `json:"torrent_files_saved"`
 	FilesFailed    int        `json:"torrent_files_failed"`
 	StopReason     string     `json:"stop_reason,omitempty"`

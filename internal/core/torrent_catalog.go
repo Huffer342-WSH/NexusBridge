@@ -77,15 +77,7 @@ func (a *App) torrentsFromRecords(ctx context.Context, records []storage.Torrent
 	}
 	a.qbRuntimeMu.RUnlock()
 	if query.IncludeQB {
-		statuses, err := a.qbStatusesForTorrents(ctx, torrents, query.QBWeakMatch)
-		if err != nil {
-			return nil, err
-		}
-		for i := range torrents {
-			if status, ok := statuses[torrentKey(torrents[i])]; ok {
-				torrents[i].QBStatus = status
-			}
-		}
+		a.attachQBStatuses(ctx, torrents, query.QBWeakMatch)
 	}
 	return torrents, nil
 }
@@ -372,6 +364,15 @@ func storageCheckboxFilters(filters []MediaCheckboxFilter) []storage.TorrentChec
 		result = append(result, storage.TorrentCheckboxFilter{Name: filter.Name, Values: filter.Values})
 	}
 	return result
+}
+
+func containsFold(values []string, needle string) bool {
+	for _, value := range values {
+		if strings.EqualFold(strings.TrimSpace(value), strings.TrimSpace(needle)) {
+			return true
+		}
+	}
+	return false
 }
 
 func containsAnyFold(values, selected []string) bool {

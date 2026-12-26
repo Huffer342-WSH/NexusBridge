@@ -5,7 +5,6 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
-	"log/slog"
 	"strings"
 	"time"
 
@@ -23,7 +22,7 @@ func (a *App) GetTorrentQBStatus(ctx context.Context, siteID, torrentID string, 
 	return a.refreshTorrentQBSnapshot(ctx, torrent, weakMatch)
 }
 
-// SyncQB 同步 qBittorrent 已完成任务。
+// SyncQB 全量同步站点种子和 qB 的关联。
 func (a *App) SyncQB(ctx context.Context) (QBSyncResult, error) {
 	qb, err := a.qbClient(ctx)
 	if err != nil {
@@ -37,48 +36,9 @@ func (a *App) SyncQB(ctx context.Context) (QBSyncResult, error) {
 	if err != nil {
 		return QBSyncResult{}, err
 	}
-	tasks, err := a.store.ListDownloadTasks(ctx)
-	if err != nil {
-		return QBSyncResult{}, err
-	}
-	result := QBSyncResult{TorrentMatched: matched, TorrentUpdated: updated, TorrentRemoved: removed, DetailFailed: detailFailed}
-	for _, task := range tasks {
-		if task.Status != "sent" && task.Status != "pending" {
-			continue
-		}
-		result.Checked++
-		qbTorrent, matched := matchDownloadTaskToQB(task, qbTorrents)
-		if !matched {
-			result.Missing++
-			continue
-		}
-		if task.QBHash == "" && qbTorrent.Hash != "" {
-			if err := a.store.UpdateDownloadTaskHash(ctx, task.ID, qbTorrent.Hash); err != nil {
-				return result, err
-			}
-			result.Linked++
-		}
-		if qbittorrent.IsCompleted(qbTorrent) {
-			if err := a.store.UpdateDownloadTask(ctx, task.ID, "completed", qbTorrent.Hash, qbTorrent.ContentPath, ""); err != nil {
-				return result, err
-			}
-			result.Completed++
-			created, err := a.store.CreateOrganizeTaskIfAbsent(ctx, storage.OrganizeTaskRecord{
-				ID:             "org:" + task.ID,
-				DownloadTaskID: task.ID,
-				Status:         "pending",
-				Title:          task.TorrentTitle,
-				SourcePath:     qbTorrent.ContentPath,
-			})
-			if err != nil {
-				return result, err
-			}
-			if created {
-				result.OrganizeCreated++
-			}
-		}
-	}
-	return result, nil
+	return QBSyncResult{
+		TorrentMatched: matched, TorrentUpdated: updated, TorrentRemoved: removed, DetailFailed: detailFailed,
+	}, nil
 }
 
 // GetQBittorrentConfig 读取 qBittorrent 配置。
@@ -131,121 +91,46 @@ func (a *App) SaveQBittorrentConfig(ctx context.Context, cfg config.QBittorrentC
 	return cfg, nil
 }
 
-// qbStatusesForTorrents 为兼容查询实时组装一批 qB 状态。
-func (a *App) qbStatusesForTorrents(ctx context.Context, torrents []Torrent, weakMatch bool) (map[string]*QBTorrentStatus, error) {
-	statuses := make(map[string]*QBTorrentStatus, len(torrents))
-	fetchedAt := time.Now()
+// attachQBStatuses 按已保存的种子哈希批量查询实时状态，仅在显式要求时按标题弱匹配。
+func (a *App) attachQBStatuses(ctx context.Context, torrents []Torrent, weakMatch bool) {
 	if len(torrents) == 0 {
-		return statuses, nil
+		return
 	}
-	keys := make([]storage.TorrentKey, 0, len(torrents))
-	for _, torrent := range torrents {
-		key := torrentKey(torrent)
-		statuses[key] = &QBTorrentStatus{Available: true, Added: false, Source: "none", FetchedAt: fetchedAt}
-		keys = append(keys, storage.TorrentKey{SiteID: torrent.SiteID, TorrentID: torrent.ID})
-	}
-	tasksByTorrent, err := a.store.ListDownloadTasksByTorrents(ctx, keys)
-	if err != nil {
-		return nil, err
-	}
+	fetchedAt := time.Now()
 	qb, err := a.qbClient(ctx)
-	if err != nil {
-		return unavailableQBStatuses(torrents, fetchedAt, err), nil
+	var items []qbittorrent.TorrentInfo
+	if err == nil {
+		items, err = qb.ListTorrents(ctx)
 	}
-	qbTorrents, err := qb.ListTorrents(ctx)
-	if err != nil {
-		return unavailableQBStatuses(torrents, fetchedAt, err), nil
-	}
-	index := newQBTorrentIndex(qbTorrents)
-	for _, torrent := range torrents {
-		key := torrentKey(torrent)
-		status, err := a.resolveQBStatus(ctx, torrent, tasksByTorrent[key], index, weakMatch, fetchedAt)
+	index := newQBTorrentIndex(items)
+	for i := range torrents {
+		t := &torrents[i]
+		status := QBTorrentStatus{Available: true, Source: "none", FetchedAt: fetchedAt}
 		if err != nil {
-			return nil, err
-		}
-		statuses[key] = &status
-	}
-	return statuses, nil
-}
-
-// unavailableQBStatuses 构造 qB 不可用时的批量状态。
-func unavailableQBStatuses(torrents []Torrent, fetchedAt time.Time, err error) map[string]*QBTorrentStatus {
-	statuses := make(map[string]*QBTorrentStatus, len(torrents))
-	for _, torrent := range torrents {
-		statuses[torrentKey(torrent)] = &QBTorrentStatus{Available: false, Added: false, Source: "unavailable", Error: err.Error(), FetchedAt: fetchedAt}
-	}
-	return statuses
-}
-
-// resolveQBStatus 按任务 hash 或显式弱匹配解析单个 qB 状态。
-func (a *App) resolveQBStatus(ctx context.Context, torrent Torrent, tasks []storage.DownloadTaskRecord, index qbTorrentIndex, weakMatch bool, fetchedAt time.Time) (QBTorrentStatus, error) {
-	base := QBTorrentStatus{Available: true, Added: false, Source: "none", FetchedAt: fetchedAt}
-	for _, task := range tasks {
-		if task.QBHash == "" {
-			continue
-		}
-		if qbTorrent, ok := index.byHash[strings.ToLower(task.QBHash)]; ok {
-			return statusFromQBTorrent(qbTorrent, task, "hash", fetchedAt), nil
-		}
-	}
-	for _, task := range tasks {
-		if qbTorrent, ok := index.byName[normalizeQBName(task.TorrentTitle)]; ok {
-			if task.QBHash == "" && qbTorrent.Hash != "" {
-				if err := a.store.UpdateDownloadTaskHash(ctx, task.ID, qbTorrent.Hash); err != nil {
-					return QBTorrentStatus{}, err
-				}
+			status.Available, status.Source, status.Error = false, "unavailable", err.Error()
+		} else if hash := strings.ToLower(strings.TrimSpace(t.InfoHashV1)); hash != "" {
+			if item, ok := index.byHash[hash]; ok {
+				status = statusFromQBTorrent(item, "hash", fetchedAt)
 			}
-			return statusFromQBTorrent(qbTorrent, task, "task_title", fetchedAt), nil
+		} else if weakMatch {
+			if item, ok := index.byName[normalizeQBName(t.Title)]; ok {
+				status = statusFromQBTorrent(item, "weak_title", fetchedAt)
+			}
 		}
+		t.QBStatus = &status
 	}
-	if len(tasks) > 0 {
-		task := tasks[0]
-		base.Source = "task_missing"
-		base.TaskID = task.ID
-		base.TaskStatus = task.Status
-		base.RuleName = task.RuleName
-		base.Hash = task.QBHash
-		return base, nil
-	}
-	if weakMatch {
-		if qbTorrent, ok := index.byName[normalizeQBName(torrent.Title)]; ok {
-			return statusFromQBTorrent(qbTorrent, storage.DownloadTaskRecord{}, "weak_title", fetchedAt), nil
-		}
-	}
-	return base, nil
 }
 
 // statusFromQBTorrent 将 qB 原生任务转换为领域状态。
-func statusFromQBTorrent(qbTorrent qbittorrent.TorrentInfo, task storage.DownloadTaskRecord, source string, fetchedAt time.Time) QBTorrentStatus {
+func statusFromQBTorrent(qbTorrent qbittorrent.TorrentInfo, source string, fetchedAt time.Time) QBTorrentStatus {
 	snapshot := qbSnapshotFromTorrent(storage.TorrentKey{}, qbTorrent, qbittorrent.TorrentProperties{}, false, fetchedAt)
 	status := qbStatusFromSnapshot(snapshot)
 	status.Source = source
-	status.TaskID = task.ID
-	status.TaskStatus = task.Status
-	status.RuleName = task.RuleName
 	// 实时接口保持 qB 列表响应的原始标签、大小和完成量语义。
 	status.Tags = qbTorrent.Tags
 	status.Size = qbTorrent.Size
 	status.Completed = qbTorrent.Completed
 	return status
-}
-
-// matchDownloadTaskToQB 匹配历史下载任务与 qB 原生任务。
-func matchDownloadTaskToQB(task storage.DownloadTaskRecord, torrents []qbittorrent.TorrentInfo) (qbittorrent.TorrentInfo, bool) {
-	if task.QBHash != "" {
-		for _, torrent := range torrents {
-			if strings.EqualFold(task.QBHash, torrent.Hash) {
-				return torrent, true
-			}
-		}
-	}
-	taskName := normalizeQBName(task.TorrentTitle)
-	for _, torrent := range torrents {
-		if taskName != "" && taskName == normalizeQBName(torrent.Name) {
-			return torrent, true
-		}
-	}
-	return qbittorrent.TorrentInfo{}, false
 }
 
 type qbTorrentIndex struct {
@@ -366,38 +251,6 @@ func (a *App) effectiveQBConfig(ctx context.Context) config.QBittorrentConfig {
 		cfg.Tags = []string{}
 	}
 	return config.NormalizeQBittorrentConfig(cfg)
-}
-
-// addTorrentToQB 下载私站 torrent 文件，上传到 qBittorrent 并按 info hash 验证。
-func (a *App) addTorrentToQB(ctx context.Context, qb *qbittorrent.Client, torrent Torrent) (qbittorrent.TorrentInfo, error) {
-	data, _, err := a.loadOrFetchTorrentFile(ctx, torrent)
-	if err != nil {
-		return qbittorrent.TorrentInfo{}, err
-	}
-	qbCfg := a.effectiveQBConfig(ctx)
-	return qb.AddTorrentFileVerified(ctx, qbittorrent.AddOptions{
-		Name:     torrentFileName(torrent),
-		Data:     data,
-		Category: qbCfg.Category,
-		Tags:     qbCfg.Tags,
-	})
-}
-
-// addTorrentToQBAndLink 添加种子、验证本地 info hash 并回写下载任务。
-func (a *App) addTorrentToQBAndLink(ctx context.Context, qb *qbittorrent.Client, torrent Torrent, taskID string) error {
-	added, err := a.addTorrentToQB(ctx, qb, torrent)
-	if err != nil {
-		return err
-	}
-	if strings.TrimSpace(taskID) != "" && strings.TrimSpace(added.Hash) != "" {
-		if err := a.store.UpdateDownloadTaskHash(ctx, taskID, added.Hash); err != nil {
-			return err
-		}
-	}
-	if _, err := a.refreshTorrentQBSnapshot(ctx, torrent, false); err != nil {
-		slog.Warn("refresh qB snapshot after add failed", "site_id", torrent.SiteID, "torrent_id", torrent.ID, "error", err)
-	}
-	return nil
 }
 
 // torrentFileName 生成上传给 qB 的 torrent 文件名。
