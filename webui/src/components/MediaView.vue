@@ -731,7 +731,10 @@ async function deleteQBTask(deleteFiles: boolean) {
               <template #prefix><NIcon :component="Search" /></template>
             </NInput>
           </NSpace>
-          <NSpace align="center"><span class="muted">显示置顶</span><NSwitch v-model:value="includePinned" /></NSpace>
+          <NSpace align="center">
+            <span class="muted">置顶优先</span>
+            <NSwitch v-model:value="includePinned" aria-label="置顶优先" />
+          </NSpace>
           <NSpace>
             <NButton secondary :loading="qbSyncing" @click="emit('syncQb')">
               <template #icon><NIcon :component="RefreshCw" /></template>

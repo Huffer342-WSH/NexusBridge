@@ -58,7 +58,7 @@ type TorrentQuery struct {
 	Offset         int
 	IncludeQB      bool
 	QBWeakMatch    bool
-	ExcludePinned  bool
+	DisablePinning bool
 }
 
 // MediaCheckboxFilter 表示一个站点 checkbox 分组内按 OR 匹配的已选值。

@@ -23,14 +23,10 @@ func (a *App) ListTorrents(ctx context.Context, query TorrentQuery) ([]Torrent, 
 		return page.Items, err
 	}
 	searchSiteIDs := a.searchSiteIDs(query.Search)
-	pinned := a.pinnedSnapshot(query.SiteID)
-	excluded := []storage.TorrentKey(nil)
-	if query.ExcludePinned {
-		excluded = pinnedKeys(pinned)
-	}
+	pinned := a.pinnedSnapshot(query)
 	records, err := a.store.ListTorrents(ctx, storage.TorrentListQuery{
 		SiteID: query.SiteID, Search: query.Search, SortBy: query.SortBy, SortDirection: query.SortDirection,
-		Limit: query.Limit, Offset: query.Offset, SearchSiteIDs: searchSiteIDs, ExcludeKeys: excluded,
+		Limit: query.Limit, Offset: query.Offset, SearchSiteIDs: searchSiteIDs,
 	})
 	if err != nil {
 		return nil, err
@@ -107,27 +103,14 @@ func (a *App) ListTorrentPage(ctx context.Context, query TorrentQuery) (TorrentP
 		return TorrentPage{}, err
 	}
 	searchSiteIDs := a.searchSiteIDs(query.Search)
-	pinned := a.pinnedSnapshot(query.SiteID)
+	pinned := a.pinnedSnapshot(query)
 	pinnedRecords, err := a.matchingPinnedRecords(ctx, pinned, query, searchSiteIDs, progressKeys)
 	if err != nil {
 		return TorrentPage{}, err
 	}
-	if query.ExcludePinned {
-		pinnedRecords = nil
-	}
-	normalOffset := 0
-	pinnedOffset := query.Offset
-	if query.ExcludePinned {
-		normalOffset = query.Offset
-	} else if query.Offset >= len(pinnedRecords) {
-		normalOffset = query.Offset - len(pinnedRecords)
-		pinnedOffset = len(pinnedRecords)
-	}
-	pinnedPage := []storage.TorrentRecord{}
-	if pinnedOffset < len(pinnedRecords) {
-		end := min(len(pinnedRecords), pinnedOffset+query.Limit)
-		pinnedPage = append(pinnedPage, pinnedRecords[pinnedOffset:end]...)
-	}
+	pinnedOffset := min(query.Offset, len(pinnedRecords))
+	normalOffset := query.Offset - pinnedOffset
+	pinnedPage := pinnedRecords[pinnedOffset:min(len(pinnedRecords), pinnedOffset+query.Limit)]
 	normalLimit := query.Limit - len(pinnedPage)
 	normalQuery := storage.TorrentListQuery{
 		SiteID: query.SiteID, Search: query.Search, SortBy: query.SortBy, SortDirection: query.SortDirection,
@@ -143,10 +126,7 @@ func (a *App) ListTorrentPage(ctx context.Context, query TorrentQuery) (TorrentP
 		normalRecords = nil
 	}
 	records := append(pinnedPage, normalRecords...)
-	total := normalTotal
-	if !query.ExcludePinned {
-		total += len(pinnedRecords)
-	}
+	total := normalTotal + len(pinnedRecords)
 	items, err := a.torrentsFromRecords(ctx, records, query)
 	if err != nil {
 		return TorrentPage{}, err
@@ -173,7 +153,11 @@ func (a *App) replaceSitePinned(siteID string, records []storage.TorrentRecord) 
 	a.pinnedMu.Unlock()
 }
 
-func (a *App) pinnedSnapshot(siteID string) []pinnedTorrent {
+// pinnedSnapshot 仅在置顶优先时分离置顶条目，关闭时让全部记录参与正常排序和分页。
+func (a *App) pinnedSnapshot(query TorrentQuery) []pinnedTorrent {
+	if query.DisablePinning {
+		return nil
+	}
 	a.pinnedMu.RLock()
 	defer a.pinnedMu.RUnlock()
 	result := []pinnedTorrent{}
@@ -182,8 +166,8 @@ func (a *App) pinnedSnapshot(siteID string) []pinnedTorrent {
 			result = append(result, pinnedTorrent{Key: key, Level: level})
 		}
 	}
-	if siteID != "" {
-		appendSite(a.pinnedBySite[siteID])
+	if query.SiteID != "" {
+		appendSite(a.pinnedBySite[query.SiteID])
 	} else {
 		for _, items := range a.pinnedBySite {
 			appendSite(items)
@@ -226,6 +210,9 @@ func (a *App) matchingPinnedRecords(
 	searchSiteIDs []string,
 	progressKeys map[storage.TorrentKey]struct{},
 ) ([]storage.TorrentRecord, error) {
+	if len(pinned) == 0 {
+		return nil, nil
+	}
 	records, err := a.store.ListTorrentsByKeys(ctx, pinnedKeys(pinned))
 	if err != nil {
 		return nil, err

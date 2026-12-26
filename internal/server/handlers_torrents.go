@@ -118,7 +118,7 @@ func (s *Server) handleTorrents(w http.ResponseWriter, r *http.Request) {
 		Offset:         offset,
 		IncludeQB:      queryBool(r, "include_qb"),
 		QBWeakMatch:    queryBool(r, "qb_weak_match"),
-		ExcludePinned:  !includePinned,
+		DisablePinning: !includePinned,
 	})
 	if err != nil {
 		if errors.Is(err, core.ErrInvalidMediaFilter) {
