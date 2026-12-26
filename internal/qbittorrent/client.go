@@ -34,6 +34,11 @@ type Client struct {
 }
 
 func New(cfg Config) (*Client, error) {
+	return NewWithTransport(cfg, nil)
+}
+
+// NewWithTransport 使用应用的网络设置，并为每个 qB 会话保留独立的 Cookie 存储。
+func NewWithTransport(cfg Config, transport http.RoundTripper) (*Client, error) {
 	if strings.TrimSpace(cfg.URL) == "" {
 		return nil, fmt.Errorf("qbittorrent.url is required")
 	}
@@ -44,8 +49,9 @@ func New(cfg Config) (*Client, error) {
 	return &Client{
 		cfg: normalizeConfig(cfg),
 		client: &http.Client{
-			Timeout: 30 * time.Second,
-			Jar:     jar,
+			Transport: transport,
+			Timeout:   30 * time.Second,
+			Jar:       jar,
 		},
 	}, nil
 }
@@ -100,6 +106,16 @@ func (c *Client) login(ctx context.Context) error {
 	}
 	defer resp.Body.Close()
 	body, _ := io.ReadAll(resp.Body)
+	// qB 5.3 登录成功时返回 204 和按端口命名的会话 Cookie，旧版本返回 200 和 Ok.。
+	if resp.StatusCode == http.StatusNoContent {
+		for _, cookie := range resp.Cookies() {
+			if cookie.Value != "" && cookie.MaxAge >= 0 && (cookie.Name == "SID" || strings.HasPrefix(cookie.Name, "QBT_SID_")) {
+				c.authenticated = true
+				return nil
+			}
+		}
+		return fmt.Errorf("qbittorrent login did not return a session cookie")
+	}
 	if resp.StatusCode != http.StatusOK {
 		return fmt.Errorf("qbittorrent login status %d: %s", resp.StatusCode, trimBody(body))
 	}
@@ -141,6 +157,9 @@ func (c *Client) postForm(ctx context.Context, path string, values url.Values, o
 		return err
 	}
 	defer resp.Body.Close()
+	if resp.StatusCode == http.StatusNoContent {
+		return nil
+	}
 	return checkStatus(resp, op)
 }
 

@@ -5,6 +5,7 @@ import (
 	"context"
 	"database/sql"
 	"encoding/json"
+	"slices"
 	"time"
 )
 
@@ -116,23 +117,31 @@ WHERE site_id = ? AND torrent_id = ? AND added = 1
 // ListQBSnapshots 返回指定种子的持久化稳定关联；实时字段保持零值。
 func (s *SQLiteStore) ListQBSnapshots(ctx context.Context, keys []TorrentKey) (map[TorrentKey]QBSnapshotRecord, error) {
 	result := make(map[TorrentKey]QBSnapshotRecord, len(keys))
-	if len(keys) == 0 {
-		return result, nil
+	// 全库轮询可能包含数千个种子，分批限制 SQLite 表达式深度和绑定参数数量。
+	for batch := range slices.Chunk(keys, 400) {
+		if err := s.readQBSnapshotBatch(ctx, batch, result); err != nil {
+			return nil, err
+		}
 	}
+	return result, nil
+}
+
+// readQBSnapshotBatch 读取一批稳定关联并在下一批查询前释放游标。
+func (s *SQLiteStore) readQBSnapshotBatch(ctx context.Context, keys []TorrentKey, result map[TorrentKey]QBSnapshotRecord) error {
 	query, args := torrentKeyQuery(qbAssociationSelect+" WHERE ", keys)
 	rows, err := s.indexDB.QueryContext(ctx, query, args...)
 	if err != nil {
-		return nil, err
+		return err
 	}
 	defer rows.Close()
 	for rows.Next() {
 		record, err := scanQBAssociation(rows)
 		if err != nil {
-			return nil, err
+			return err
 		}
 		result[TorrentKey{SiteID: record.SiteID, TorrentID: record.TorrentID}] = record
 	}
-	return result, rows.Err()
+	return rows.Err()
 }
 
 const qbAssociationSelect = `

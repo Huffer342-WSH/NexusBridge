@@ -77,12 +77,20 @@ func (c *Client) addOptionsForm(opts AddOptions) (url.Values, error) {
 	}
 	if opts.SkipChecking {
 		values.Set("skip_checking", "true")
+		values.Set("seedMode", "true")
 	}
+	// 新版 WebAPI 使用 stopped，兼容仍读取 paused 的旧版本。
 	if opts.Paused {
 		values.Set("paused", "true")
+		values.Set("stopped", "true")
 	}
 	if opts.RootFolder != nil {
 		values.Set("root_folder", strconv.FormatBool(*opts.RootFolder))
+		if *opts.RootFolder {
+			values.Set("contentLayout", "Subfolder")
+		} else {
+			values.Set("contentLayout", "NoSubfolder")
+		}
 	}
 	if opts.Rename != "" {
 		values.Set("rename", opts.Rename)
