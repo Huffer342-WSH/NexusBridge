@@ -18,6 +18,9 @@ import type {
   MihomoSettings,
   OrganizeTask,
   PlaybackTorrent,
+  QBFileList,
+  QBFileChange,
+  QBFileAction,
   QBittorrentConfig,
   QBSyncResult,
   QBPollResult,
@@ -91,6 +94,13 @@ async function request<T>(path: string, init?: RequestInit): Promise<T> {
     return undefined as T;
   }
   return response.json() as Promise<T>;
+}
+
+/** 任务写入成功后通知轮询器，避免预览、查询等只读操作触发刷新。 */
+async function changeQBTask<T>(path: string, init: RequestInit): Promise<T> {
+  const result = await request<T>(path, init);
+  window.dispatchEvent(new Event('nexusbridge:qb-changed'));
+  return result;
 }
 
 export const api = {
@@ -286,12 +296,12 @@ export const api = {
   getTorrentSizeIndexStatus: () => request<TorrentSizeIndexStatus>('/api/qb/recovery/index'),
   rebuildTorrentSizeIndex: () => request<TorrentSizeIndexStatus>('/api/qb/recovery/index/rebuild', { method: 'POST' }),
   recoverFolder: (payload: RecoveryRequest) =>
-    request<RecoveryResult>('/api/qb/recovery', {
+    changeQBTask<RecoveryResult>('/api/qb/recovery', {
       method: 'POST',
       body: JSON.stringify(payload),
     }),
   controlRecoveryTorrent: (hash: string, action: 'start' | 'delete') =>
-    request<RecoveryActionResult>(`/api/qb/recovery/${encodeURIComponent(hash)}/action`, {
+    changeQBTask<RecoveryActionResult>(`/api/qb/recovery/${encodeURIComponent(hash)}/action`, {
       method: 'POST',
       body: JSON.stringify({ action }),
     }),
@@ -301,7 +311,7 @@ export const api = {
       body: JSON.stringify(payload),
     }),
   recoverFolders: (payload: RecoveryBatchRequest) =>
-    request<RecoveryBatchResult>('/api/qb/recovery/batch', {
+    changeQBTask<RecoveryBatchResult>('/api/qb/recovery/batch', {
       method: 'POST',
       body: JSON.stringify(payload),
     }),
@@ -362,6 +372,12 @@ export const api = {
         method: 'POST',
       },
     ),
+  getQBFiles: (hash: string) => request<QBFileList>(`/api/qb/torrents/${encodeURIComponent(hash)}/files`),
+  updateQBFiles: (hash: string, action: QBFileAction, files: QBFileChange[]) =>
+    changeQBTask<QBFileList>(`/api/qb/torrents/${encodeURIComponent(hash)}/files`, {
+      method: 'POST',
+      body: JSON.stringify({ action, files }),
+    }),
   sendTorrentDownload: (siteID: string, torrentID: string, formattedTitle: string) =>
     request<DownloadTask>(`/api/torrents/${encodeURIComponent(siteID)}/${encodeURIComponent(torrentID)}/download`, {
       method: 'POST',
@@ -370,7 +386,7 @@ export const api = {
   torrentQBStatus: (siteID: string, torrentID: string) =>
     request<QBTorrentStatus>(`/api/torrents/${encodeURIComponent(siteID)}/${encodeURIComponent(torrentID)}/qb-status`),
   controlTorrentQB: (siteID: string, torrentID: string, action: 'start' | 'stop') =>
-    request<QBTorrentStatus>(
+    changeQBTask<QBTorrentStatus>(
       `/api/torrents/${encodeURIComponent(siteID)}/${encodeURIComponent(torrentID)}/qb-control`,
       {
         method: 'POST',
@@ -378,12 +394,12 @@ export const api = {
       },
     ),
   deleteQBTorrent: (hash: string, deleteFiles: boolean) =>
-    request<DeletedResult>(`/api/qb/torrents/${encodeURIComponent(hash)}`, {
+    changeQBTask<DeletedResult>(`/api/qb/torrents/${encodeURIComponent(hash)}`, {
       method: 'DELETE',
       body: JSON.stringify({ delete_files: deleteFiles }),
     }),
   manageQBTorrent: (hash: string, body: { category?: string; location?: string }) =>
-    request<{ accepted: boolean }>(`/api/qb/torrents/${encodeURIComponent(hash)}/manage`, {
+    changeQBTask<{ accepted: boolean }>(`/api/qb/torrents/${encodeURIComponent(hash)}/manage`, {
       method: 'POST',
       body: JSON.stringify(body),
     }),

@@ -11,6 +11,13 @@ import (
 	"nexusbridge/internal/storage"
 )
 
+// invalidateQBPoll 让任务变更后的下一次轮询立即读取增量，保留与 qB 共享的 RID。
+func (a *App) invalidateQBPoll() {
+	a.qbPollMu.Lock()
+	a.qbPollLastAt = time.Time{}
+	a.qbPollMu.Unlock()
+}
+
 // PollQB 返回后端共享的 qB 实时状态；所有浏览器标签共用一个 qB RID。
 func (a *App) PollQB(ctx context.Context, clientRevision int) (QBPollResult, error) {
 	a.qbPollMu.Lock()
@@ -20,6 +27,10 @@ func (a *App) PollQB(ctx context.Context, clientRevision int) (QBPollResult, err
 	syncIntervalSeconds := a.cfg.QBittorrent.SyncIntervalSeconds
 	a.qbConfigMu.RUnlock()
 	pollInterval := time.Duration(max(1, syncIntervalSeconds)) * time.Second
+	// 回到前台或操作后客户端会请求完整快照，短时间内多个标签共用一次上游请求。
+	if clientRevision == 0 {
+		pollInterval = 250 * time.Millisecond
+	}
 	if a.qbPollRevision == 0 || time.Since(a.qbPollLastAt) >= pollInterval {
 		if err := a.refreshQBRuntime(ctx); err != nil {
 			return QBPollResult{}, err

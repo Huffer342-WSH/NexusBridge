@@ -7,7 +7,7 @@ import type { QBPollResult, QBittorrentConfig } from '../types';
 interface QBStatusPollingOptions {
   config: Ref<QBittorrentConfig>;
   isForeground: () => boolean;
-  applyResult: (result: QBPollResult) => void;
+  applyResult: (result: QBPollResult, refreshPage: boolean) => void;
 }
 
 /** 创建可暂停、可立即触发并自动退避的 qB 增量轮询器。 */
@@ -18,13 +18,17 @@ export function useQBStatusPolling(options: QBStatusPollingOptions) {
   let rid = 0;
   let timer: ReturnType<typeof setTimeout> | undefined;
   let pendingImmediate = false;
+  let pendingRefresh = false;
+  let channel: BroadcastChannel | undefined;
+  let lastResume = -Infinity;
+  let disposed = false;
   let lastURL = '';
   let lastCanPoll = false;
   let generation = 0;
 
   /** 判断当前配置是否允许发起自动同步。 */
   function canPoll() {
-    return options.config.value.auto_sync && Boolean(options.config.value.url.trim());
+    return !disposed && options.config.value.auto_sync && Boolean(options.config.value.url.trim());
   }
 
   /** 返回当前连接和页面状态对应的下一次轮询延迟。 */
@@ -57,18 +61,21 @@ export function useQBStatusPolling(options: QBStatusPollingOptions) {
       return;
     }
     const pollGeneration = generation;
+    const refreshPage = pendingRefresh;
+    pendingRefresh = false;
     polling.value = true;
     try {
-      const result = await api.pollQB(rid);
-      if (pollGeneration !== generation) return;
+      const result = await api.pollQB(refreshPage ? 0 : rid);
+      if (pollGeneration !== generation || pendingRefresh) return;
       rid = result.rid;
       connected.value = result.connected;
-      options.applyResult(result);
+      options.applyResult(result, refreshPage);
       ready.value = true;
     } catch {
       if (pollGeneration !== generation) return;
       connected.value = false;
       rid = 0;
+      pendingRefresh ||= refreshPage;
     } finally {
       polling.value = false;
       if (pendingImmediate) {
@@ -82,8 +89,27 @@ export function useQBStatusPolling(options: QBStatusPollingOptions) {
 
   /** 立即请求一次增量状态，可选择从完整响应重新开始。 */
   function trigger(reset = false) {
-    if (reset) rid = 0;
+    if (reset) pendingRefresh = true;
     void poll();
+  }
+
+  /** 合并切换标签时连续触发的可见性和焦点事件。 */
+  function resume() {
+    if (document.hidden || !options.isForeground() || !canPoll()) return;
+    const now = performance.now();
+    if (now - lastResume < 250) return;
+    lastResume = now;
+    trigger(true);
+  }
+
+  function visibilityChanged() {
+    if (document.hidden) schedule();
+    else resume();
+  }
+
+  function taskChanged() {
+    channel?.postMessage('changed');
+    if (canPoll()) trigger(true);
   }
 
   /** 重置运行态就绪标记，并在允许自动同步时立即重新建立完整快照。 */
@@ -138,18 +164,36 @@ export function useQBStatusPolling(options: QBStatusPollingOptions) {
       options.config.value.sync_interval_seconds,
       options.config.value.inactive_sync_interval_seconds,
       options.config.value.disconnected_sync_interval_seconds,
-      options.isForeground(),
     ],
     restart,
   );
+  watch(options.isForeground, (foreground) => {
+    if (foreground && !document.hidden) resume();
+    else schedule();
+  });
 
   onMounted(() => {
-    document.addEventListener('visibilitychange', restart);
+    document.addEventListener('visibilitychange', visibilityChanged);
+    window.addEventListener('focus', resume);
+    window.addEventListener('pageshow', resume);
+    window.addEventListener('nexusbridge:qb-changed', taskChanged);
+    if (typeof BroadcastChannel !== 'undefined') {
+      channel = new BroadcastChannel('nexusbridge:qb');
+      channel.onmessage = () => {
+        if (canPoll() && !document.hidden && options.isForeground()) trigger(true);
+      };
+    }
     restart();
   });
   onBeforeUnmount(() => {
+    disposed = true;
+    generation++;
     clearTimer();
-    document.removeEventListener('visibilitychange', restart);
+    channel?.close();
+    document.removeEventListener('visibilitychange', visibilityChanged);
+    window.removeEventListener('focus', resume);
+    window.removeEventListener('pageshow', resume);
+    window.removeEventListener('nexusbridge:qb-changed', taskChanged);
   });
 
   return { connected, polling, ready, trigger, reset, markReady };

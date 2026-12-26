@@ -12,6 +12,8 @@ type SiteService interface {
 }
 
 type TorrentService interface {
+	QBFiles(ctx context.Context, hash string) (QBFileList, error)
+	UpdateQBFiles(ctx context.Context, hash string, request QBFileRequest) (QBFileList, error)
 	ListTorrents(ctx context.Context, query TorrentQuery) ([]Torrent, error)
 	ListTorrentPage(ctx context.Context, query TorrentQuery) (TorrentPage, error)
 	GetTorrentQBStatus(ctx context.Context, siteID, torrentID string, weakMatch bool) (QBTorrentStatus, error)

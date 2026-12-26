@@ -253,6 +253,7 @@ export type TorrentPageQuery = {
 export type PlaybackMediaType = 'video' | 'audio' | 'image';
 
 export type PlaybackMedia = {
+  priority?: number;
   index: number;
   name: string;
   media_type: PlaybackMediaType;
@@ -386,6 +387,7 @@ export type SubtitleScanSettings = {
 };
 
 export type PlaybackContext = {
+  qb_file_count?: number;
   source: 'torrent' | 'qb' | 'file';
   title: string;
   current_path: string;
@@ -434,6 +436,19 @@ export type MihomoProviderCreateRequest = {
   apply_template: boolean;
 };
 
+export type QBFile = {
+  index: number;
+  name: string;
+  size: number;
+  priority: number;
+  progress: number;
+  available: boolean;
+  video: boolean;
+};
+
+export type QBFileList = { hash: string; name: string; state: string; files: QBFile[] };
+export type QBFileChange = Pick<QBFile, 'index' | 'name' | 'size'> & { priority?: number };
+export type QBFileAction = 'priority' | 'delete' | 'download' | 'redownload';
 export type DownloadPreview = {
   site_id: string;
   torrent_id: string;

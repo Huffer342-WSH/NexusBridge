@@ -138,6 +138,11 @@ func (a *App) ControlTorrentQB(ctx context.Context, siteID, torrentID, action st
 	if strings.TrimSpace(hash) == "" {
 		return QBTorrentStatus{}, fmt.Errorf("torrent has no qB hash")
 	}
+	lock := a.hashMutex(hash)
+	if err := lock.Lock(ctx); err != nil {
+		return QBTorrentStatus{}, err
+	}
+	defer lock.Unlock()
 	qb, err := a.qbClient(ctx)
 	if err != nil {
 		return QBTorrentStatus{}, err
@@ -153,6 +158,7 @@ func (a *App) ControlTorrentQB(ctx context.Context, siteID, torrentID, action st
 	if err != nil {
 		return QBTorrentStatus{}, err
 	}
+	defer a.invalidateQBPoll()
 	return a.refreshTorrentQBSnapshot(ctx, torrent, false)
 }
 
@@ -162,6 +168,11 @@ func (a *App) DeleteQBTorrent(ctx context.Context, hash string, deleteFiles bool
 	if err != nil {
 		return err
 	}
+	lock := a.hashMutex(hash)
+	if err := lock.Lock(ctx); err != nil {
+		return err
+	}
+	defer lock.Unlock()
 	qb, err := a.qbClient(ctx)
 	if err != nil {
 		return err
@@ -175,10 +186,7 @@ func (a *App) DeleteQBTorrent(ctx context.Context, hash string, deleteFiles bool
 		return err
 	}
 
-	// 强制下一次前端轮询读取 qB 的删除增量，避免在轮询间隔内继续展示旧任务。
-	a.qbPollMu.Lock()
-	a.qbPollLastAt = time.Time{}
-	a.qbPollMu.Unlock()
+	a.invalidateQBPoll()
 	return nil
 }
 

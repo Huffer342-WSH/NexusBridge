@@ -1,11 +1,12 @@
 <!-- 播放视图负责实时选集、媒体画布、简介和其他可播放种子。 -->
 <script setup lang="ts">
 import { ExternalLink, File, Film, Folder, Image, Music2, Paperclip, Play, RefreshCw } from '@lucide/vue';
-import { computed, onBeforeUnmount, ref, watch } from 'vue';
+import { computed, nextTick, onMounted, onBeforeUnmount, ref, watch } from 'vue';
 import { NAlert, NButton, NCard, NEmpty, NIcon, NResult, NSpace, NSpin, NTabPane, NTabs, NTag } from 'naive-ui';
 import { useRoute, useRouter } from 'vue-router';
 import { api } from '../api';
 import type {
+  QBFileAction,
   PlaybackContext,
   PlaybackMedia,
   PlaybackMediaType,
@@ -16,6 +17,7 @@ import type {
 } from '../types';
 import { formatByteSize } from '../utils/format';
 import QBDeleteButton from './QBDeleteButton.vue';
+import QBFileManager from './QBFileManager.vue';
 import MediaThumbnail from './MediaThumbnail.vue';
 import MediaCanvas from './player/MediaCanvas.vue';
 import FilePickerDialog from './FilePickerDialog.vue';
@@ -37,6 +39,10 @@ const directoryLoading = ref(false);
 const directoryError = ref('');
 const deleteLoading = ref(false);
 const deleteError = ref('');
+const filesOpen = ref(false);
+const fileBusy = ref(false);
+const releasing = ref(false);
+const checking = computed(() => /^(checking|moving)/i.test(playback.value?.qb_status?.state ?? ''));
 const deletedQB = ref<{ deleteFiles: boolean } | null>(null);
 const subtitlePickerOpen = ref(false);
 const subtitleSaving = ref(false);
@@ -235,6 +241,15 @@ function applyManifest(next: PlaybackContext, keepSelection: boolean) {
   else if (!keepSelection && next.source === 'file') mediaTab.value = 'files';
   const retained = previous == null ? undefined : next.files.find((item) => item.index === previous && item.available);
   selectedIndex.value = retained?.index ?? next.current_file_index ?? next.default_file_index ?? null;
+  const file = next.files.find((f) => f.index === selectedIndex.value);
+  if (next.qb_hash && file?.available && !next.series) {
+    try {
+      localStorage.setItem('nexusbridge.last-file.' + next.qb_hash, file.name);
+    } catch {
+      /* 不影响播放。 */
+    }
+  }
+  if (!keepSelection && next.qb_hash && !file && !next.series) filesOpen.value = true;
   document.title = `${next.title} - NexusBridge`;
 }
 
@@ -305,7 +320,14 @@ async function refreshManifest(token: number, keepSelection: boolean, preserveDi
 
 function schedulePolling(token: number) {
   if (pollTimer) window.clearTimeout(pollTimer);
-  if (!hasActiveDownloads.value || playback.value?.series) return;
+  if (
+    (!hasActiveDownloads.value && !checking.value) ||
+    playback.value?.series ||
+    document.hidden ||
+    fileBusy.value ||
+    releasing.value
+  )
+    return;
   pollTimer = window.setTimeout(async () => {
     try {
       await refreshManifest(token, true);
@@ -440,6 +462,76 @@ async function removeExternalSubtitle() {
   }
 }
 
+async function releaseFile(ids: number[]) {
+  if (currentFile.value && ids.includes(currentFile.value.index)) {
+    releasing.value = true;
+    if (pollTimer) window.clearTimeout(pollTimer);
+    await nextTick();
+  }
+}
+
+async function reloadFiles() {
+  const token = ++generation;
+  if (pollTimer) window.clearTimeout(pollTimer);
+  try {
+    await refreshManifest(token, true);
+    if (token !== generation) return;
+    if (playback.value && !playback.value.series) await normalizePlaybackURL(playback.value);
+    if (directory.value) await browsePlaybackDirectory(directory.value.path);
+  } catch (reason) {
+    playerError.value = String(reason);
+  } finally {
+    releasing.value = false;
+    if (token === generation) schedulePolling(token);
+  }
+}
+
+function resumeFiles() {
+  if (
+    !document.hidden &&
+    playback.value?.qb_hash &&
+    !filesOpen.value &&
+    !fileBusy.value &&
+    !loading.value &&
+    !updating.value &&
+    !deletedQB.value
+  )
+    void reloadFiles();
+}
+onMounted(() => document.addEventListener('visibilitychange', resumeFiles));
+
+async function changeFile(file: PlaybackMedia, action: QBFileAction, priority?: number) {
+  const context = playback.value;
+  if (!context?.qb_hash || checking.value || fileBusy.value) return;
+  if (action === 'delete') {
+    const last =
+      file.media_type === 'video' &&
+      !context.files.some((f) => f.index !== file.index && f.media_type === 'video' && f.available);
+    if (
+      last &&
+      window.confirm('这是最后一个可播放视频。是否改为删除整个任务和全部文件？选择取消后可单独处理此文件。')
+    ) {
+      if (window.confirm('确认永久删除整个任务及其全部文件，包括字幕和封面？')) await deleteQBTask(true);
+      return;
+    }
+    if ((last || file.index !== selectedIndex.value) && !window.confirm('确认永久删除此文件并取消下载？\n' + file.name))
+      return;
+  }
+  fileBusy.value = true;
+  deleteError.value = '';
+  try {
+    if (action === 'delete') await releaseFile([file.index]);
+    await api.updateQBFiles(context.qb_hash, action, [
+      { index: file.index, name: file.name, size: file.size, priority },
+    ]);
+  } catch (e) {
+    deleteError.value = e instanceof Error ? e.message : String(e);
+  } finally {
+    fileBusy.value = false;
+    await reloadFiles();
+  }
+}
+
 /** 删除当前播放内容对应的 qB 任务，并停止继续读取已经失效的播放清单。 */
 async function deleteQBTask(deleteFiles: boolean) {
   const hash = playback.value?.qb_hash?.trim() ?? '';
@@ -450,6 +542,7 @@ async function deleteQBTask(deleteFiles: boolean) {
   deleteLoading.value = true;
   deleteError.value = '';
   try {
+    if (deleteFiles && currentFile.value) await releaseFile([currentFile.value.index]);
     await api.deleteQBTorrent(hash, deleteFiles);
     generation++;
     if (pollTimer) window.clearTimeout(pollTimer);
@@ -458,6 +551,7 @@ async function deleteQBTask(deleteFiles: boolean) {
     deleteError.value = reason instanceof Error ? reason.message : '删除 qB 任务失败';
   } finally {
     deleteLoading.value = false;
+    releasing.value = false;
   }
 }
 
@@ -468,11 +562,13 @@ watch(
       skipNextRouteLoad = false;
       return;
     }
+    filesOpen.value = false;
     void loadPlayback();
   },
   { immediate: true },
 );
 onBeforeUnmount(() => {
+  document.removeEventListener('visibilitychange', resumeFiles);
   generation++;
   if (pollTimer) window.clearTimeout(pollTimer);
 });
@@ -515,7 +611,7 @@ onBeforeUnmount(() => {
               <span>正在切换…</span>
             </div>
             <MediaCanvas
-              v-if="currentFile"
+              v-if="currentFile && !releasing"
               :media="currentFile"
               :poster="coverURL"
               :title="playback.title"
@@ -560,9 +656,19 @@ onBeforeUnmount(() => {
                   <template #icon><NIcon :component="ExternalLink" /></template>
                   查看来源
                 </NButton>
+                <NButton
+                  v-if="playback.qb_hash"
+                  secondary
+                  :disabled="fileBusy || deleteLoading"
+                  @click="filesOpen = true"
+                  >管理文件</NButton
+                >
                 <QBDeleteButton
                   v-if="playback.qb_hash"
-                  :loading="deleteLoading"
+                  :loading="deleteLoading || fileBusy || checking"
+                  :file-count="playback.qb_file_count"
+                  :current-file="(playback.qb_file_count ?? 0) > 1 && !!currentFile"
+                  @remove-file="currentFile && changeFile(currentFile, 'delete')"
                   :error="deleteError"
                   @confirm="deleteQBTask"
                 />
@@ -680,40 +786,87 @@ onBeforeUnmount(() => {
               <NTabPane v-if="playback.source !== 'file'" name="episodes">
                 <template #tab>
                   <span>种子文件</span>
-                  <NTag size="small">{{ playback.files.length }}</NTag>
+                  <NTag size="small"
+                    >{{ playback.files.filter((f) => f.complete && f.available).length }} /
+                    {{ playback.files.length }}</NTag
+                  >
                 </template>
                 <div v-if="playback.files.length" class="episode-list">
-                  <button
-                    v-for="file in playback.files"
-                    :key="file.index"
-                    type="button"
-                    class="episode-item"
-                    :class="{
-                      active: file.index === selectedIndex,
-                      disabled: !file.available,
-                    }"
-                    :disabled="!file.available"
-                    @click="selectFile(file)"
-                  >
-                    <MediaThumbnail
-                      v-if="file.media_type === 'video' || file.media_type === 'image'"
-                      :src="file.thumbnail_url"
-                      :alt="`${baseName(file.name)} 缩略图`"
-                      :media-type="file.media_type"
-                    />
-                    <NIcon v-else :component="mediaIcon(file.media_type)" size="18" />
-                    <span class="episode-copy">
-                      <strong>{{ baseName(file.name) }}</strong>
-                      <small>
-                        {{ mediaLabel(file.media_type) }} · {{ formatByteSize(file.size) }} ·
-                        {{ file.selected ? formatProgress(file.progress) : '未选择下载' }}
-                      </small>
-                      <span class="episode-progress">
-                        <i :style="{ width: `${Math.max(0, Math.min(100, file.progress * 100))}%` }" />
+                  <div v-for="file in playback.files" :key="file.index">
+                    <button
+                      type="button"
+                      class="episode-item"
+                      :class="{
+                        active: file.index === selectedIndex,
+                        disabled: !file.available,
+                      }"
+                      :disabled="!file.available"
+                      @click="selectFile(file)"
+                    >
+                      <MediaThumbnail
+                        v-if="file.media_type === 'video' || file.media_type === 'image'"
+                        :src="file.thumbnail_url"
+                        :alt="`${baseName(file.name)} 缩略图`"
+                        :media-type="file.media_type"
+                      />
+                      <NIcon v-else :component="mediaIcon(file.media_type)" size="18" />
+                      <span class="episode-copy">
+                        <strong>{{ baseName(file.name) }}</strong>
+                        <small>
+                          {{ mediaLabel(file.media_type) }} · {{ formatByteSize(file.size) }} ·
+                          {{
+                            checking
+                              ? '正在校验或移动'
+                              : file.complete && !file.available
+                                ? '文件缺失'
+                                : file.selected
+                                  ? formatProgress(file.progress)
+                                  : '未选择下载'
+                          }}
+                        </small>
+                        <span class="episode-progress">
+                          <i :style="{ width: `${Math.max(0, Math.min(100, file.progress * 100))}%` }" />
+                        </span>
                       </span>
-                    </span>
-                    <NIcon v-if="file.available" :component="Play" size="17" />
-                  </button>
+                      <NIcon v-if="file.available" :component="Play" size="17" />
+                    </button>
+                    <NSpace v-if="playback.qb_hash && !checking" justify="end" size="small">
+                      <NButton
+                        v-if="file.complete && !file.available"
+                        size="tiny"
+                        :disabled="fileBusy"
+                        @click="changeFile(file, 'redownload', 1)"
+                        >重新下载</NButton
+                      >
+                      <NButton
+                        v-else-if="!file.selected"
+                        size="tiny"
+                        :disabled="fileBusy"
+                        @click="changeFile(file, 'download', 1)"
+                        >开始下载</NButton
+                      >
+                      <template v-else-if="!file.complete">
+                        <NButton
+                          size="tiny"
+                          :disabled="fileBusy"
+                          @click="changeFile(file, 'priority', file.priority === 7 ? 1 : 7)"
+                          >{{ file.priority === 7 ? '恢复正常优先级' : '最高优先级' }}</NButton
+                        >
+                        <NButton size="tiny" :disabled="fileBusy" @click="changeFile(file, 'priority', 0)"
+                          >取消下载</NButton
+                        >
+                      </template>
+                      <NButton
+                        v-if="file.complete && file.available && (playback.qb_file_count ?? 0) > 1"
+                        size="tiny"
+                        type="error"
+                        secondary
+                        :disabled="fileBusy"
+                        @click="changeFile(file, 'delete')"
+                        >删除此文件</NButton
+                      >
+                    </NSpace>
+                  </div>
                 </div>
                 <NEmpty v-else description="种子中没有支持的图片、视频或音频" />
               </NTabPane>
@@ -812,6 +965,14 @@ onBeforeUnmount(() => {
       </main>
     </template>
 
+    <QBFileManager
+      v-if="filesOpen && playback?.qb_hash"
+      :key="playback.qb_hash"
+      :hash="playback.qb_hash"
+      :before-remove="releaseFile"
+      @close="filesOpen = false"
+      @changed="reloadFiles"
+    />
     <FilePickerDialog
       v-model:show="subtitlePickerOpen"
       mode="file"

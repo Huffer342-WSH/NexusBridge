@@ -275,17 +275,17 @@ function qbFilterMembershipChanged(
   return false;
 }
 
-function scheduleFilteredPageReload() {
+function scheduleMediaPageReload() {
   if (filteredPageReloadQueued) return;
   filteredPageReloadQueued = true;
   queueMicrotask(() => {
     filteredPageReloadQueued = false;
-    if (activePage.value === 'media' && mediaQuery.value.qb_task) void loadTorrentPage();
+    if (activePage.value === 'media' && !document.hidden) void loadTorrentPage();
   });
 }
 
-/** 将 qB 增量结果合并到当前媒体列表，并只在筛选归类跨界时重读分页。 */
-function applyQBPollResult(result: QBPollResult) {
+/** 按当前页面分别处理站点筛选结果和视频列表变更。 */
+function applyQBPollResult(result: QBPollResult, refreshPage: boolean) {
   const previousBuckets = qbFilterBuckets;
   const nextBuckets = result.full_update ? new Map<string, QBFilterBucket>() : new Map(previousBuckets);
   const torrentsByKey = new Map(torrents.value.map((torrent) => [`${torrent.site_id}:${torrent.id}`, torrent]));
@@ -294,11 +294,23 @@ function applyQBPollResult(result: QBPollResult) {
     nextBuckets.set(key, qbFilterBucket(update.qb_status));
     if ((qbOptimisticUntil.get(key) ?? 0) > Date.now()) continue;
     const torrent = torrentsByKey.get(key);
-    if (torrent) torrent.qb_status = { ...torrent.qb_status, ...update.qb_status };
+    if (!torrent) continue;
+    // 同一任务可沿用已知路径，实时字段省略时则必须清空旧值。
+    const status = update.qb_status;
+    const previous = torrent.qb_status;
+    torrent.qb_status =
+      status.added && status.hash && status.hash === previous?.hash
+        ? {
+            ...status,
+            save_path: status.save_path ?? previous.save_path,
+            content_path: status.content_path ?? previous.content_path,
+          }
+        : status;
   }
   qbFilterBuckets = nextBuckets;
-  if (qbStatusReady.value && qbFilterMembershipChanged(previousBuckets, nextBuckets, mediaQuery.value)) {
-    scheduleFilteredPageReload();
+  const query = mediaQuery.value;
+  if (refreshPage || qbFilterMembershipChanged(previousBuckets, nextBuckets, query)) {
+    scheduleMediaPageReload();
   }
 }
 
@@ -440,6 +452,23 @@ async function refresh(clearMessage = true) {
   }
 }
 
+/** 翻页请求返回时保留请求期间收到的较新状态和正在确认的暂停、恢复操作。 */
+function replaceMediaItems(items: Torrent[]) {
+  const previous = new Map(torrents.value.map((item) => [`${item.site_id}:${item.id}`, item.qb_status]));
+  for (const item of items) {
+    const key = `${item.site_id}:${item.id}`;
+    const status = previous.get(key);
+    if (!status) continue;
+    if (
+      (qbOptimisticUntil.get(key) ?? 0) > Date.now() ||
+      (item.qb_status && Date.parse(status.fetched_at) > Date.parse(item.qb_status.fetched_at))
+    ) {
+      item.qb_status = status;
+    }
+  }
+  torrents.value = items;
+}
+
 /** 按媒体视图给出的范围和筛选条件读取数据库。 */
 async function loadTorrentPage(query: TorrentPageQuery = mediaQuery.value) {
   const normalizedQuery = { ...query, sort_by: 'published_at', sort_direction: 'desc' } as TorrentPageQuery;
@@ -449,7 +478,7 @@ async function loadTorrentPage(query: TorrentPageQuery = mediaQuery.value) {
   try {
     const result = await api.torrents(normalizedQuery);
     if (requestVersion !== torrentPageRequestVersion) return;
-    torrents.value = result.items;
+    replaceMediaItems(result.items);
     torrentTotal.value = result.total;
   } catch (error) {
     if (requestVersion !== torrentPageRequestVersion) return;
@@ -729,7 +758,7 @@ async function controlTorrentQB(torrent: Torrent, action: 'start' | 'stop') {
     window.setTimeout(() => {
       if (qbOptimisticUntil.get(key) !== optimisticUntil) return;
       qbOptimisticUntil.delete(key);
-      triggerQBPoll();
+      triggerQBPoll(true);
     }, qbOptimisticUpdateDelayMs);
   } catch (error) {
     message.value = error instanceof Error ? error.message : 'qB control failed';

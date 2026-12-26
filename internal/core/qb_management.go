@@ -5,7 +5,6 @@ import (
 	"errors"
 	"fmt"
 	"strings"
-	"time"
 )
 
 // ErrInvalidQBManagement 表示管理请求参数无效。
@@ -33,6 +32,11 @@ func (a *App) ManageQBTorrent(ctx context.Context, hash string, request QBManage
 		}
 		request.Location = &location
 	}
+	lock := a.hashMutex(hash)
+	if err := lock.Lock(ctx); err != nil {
+		return err
+	}
+	defer lock.Unlock()
 	qb, err := a.qbClient(ctx)
 	if err != nil {
 		return err
@@ -42,7 +46,7 @@ func (a *App) ManageQBTorrent(ctx context.Context, hash string, request QBManage
 	} else if !found {
 		return ErrQBTorrentNotFound
 	}
-	defer func() { a.qbPollMu.Lock(); a.qbPollLastAt = time.Time{}; a.qbPollMu.Unlock() }()
+	defer a.invalidateQBPoll()
 	if request.Category != nil {
 		category := *request.Category
 		if category != "" {

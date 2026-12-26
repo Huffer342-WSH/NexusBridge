@@ -240,6 +240,7 @@ func (a *App) RecoverFolder(ctx context.Context, request RecoveryRequest) (Recov
 	rootFolder, autoTMM := false, false
 	qbCfg := a.effectiveQBConfig(ctx)
 	category := firstNonEmpty(a.recoveryCategoryForExecution(ctx, request.Category, match.SavePath), qbCfg.Category)
+	defer a.invalidateQBPoll()
 	added, err := qb.AddTorrentFileVerifiedResult(ctx, qbittorrent.AddOptions{
 		Name: torrentFileName(match.Torrent), Data: data, SavePath: match.SavePath,
 		Category: category, Tags: qbCfg.Tags, Paused: true, SkipChecking: true, RootFolder: &rootFolder, AutoTMM: &autoTMM,

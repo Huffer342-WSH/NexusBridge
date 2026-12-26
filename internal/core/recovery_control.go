@@ -27,6 +27,7 @@ func (a *App) ControlRecoveryTorrent(ctx context.Context, hash, action string) (
 		return RecoveryActionResult{}, fmt.Errorf("qbittorrent torrent %s does not exist", hash)
 	}
 	action = strings.ToLower(strings.TrimSpace(action))
+	defer a.invalidateQBPoll()
 	result := RecoveryActionResult{Hash: hash, Action: action}
 	switch action {
 	case "start":

@@ -343,7 +343,8 @@ func (a *App) buildQBPlaybackContext(
 	}
 	result := PlaybackContext{
 		Source: source, Title: title, Torrent: torrent, QBStatus: &status, QBHash: qbTorrent.Hash,
-		Files: files, DefaultFileIndex: defaultIndex, CurrentFileIndex: currentIndex,
+		QBFileCount: len(contents),
+		Files:       files, DefaultFileIndex: defaultIndex, CurrentFileIndex: currentIndex,
 		DirectoryFiles: []PlaybackDirectoryFile{},
 	}
 	if currentIndex == nil {
@@ -387,7 +388,7 @@ func playbackMediaList(qbTorrent qbittorrent.TorrentInfo, contents []qbittorrent
 		available := content.Progress > 0 && pathErr == nil
 		item := PlaybackMedia{
 			Index: content.Index, Name: content.Name, MediaType: mediaType, MIMEType: mimeType,
-			Size: content.Size, Progress: content.Progress, Selected: content.Priority > 0,
+			Size: content.Size, Progress: content.Progress, Selected: content.Priority > 0, Priority: content.Priority,
 			Complete: content.Progress >= 1, Available: available,
 			StreamURL: fmt.Sprintf(
 				"%s/%d?filename=%s",

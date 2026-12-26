@@ -25,6 +25,7 @@ const (
 
 // PlaybackMedia 表示播放上下文中的一个浏览器媒体文件。
 type PlaybackMedia struct {
+	Priority     int                `json:"priority"`
 	Index        int                `json:"index"`
 	Name         string             `json:"name"`
 	MediaType    PlaybackMediaType  `json:"media_type"`
@@ -82,6 +83,7 @@ type PlaybackDirectoryFile struct {
 
 // PlaybackContext 返回播放页统一使用的来源、详情、选集和目录文件。
 type PlaybackContext struct {
+	QBFileCount      int                       `json:"qb_file_count,omitempty"`
 	Source           PlaybackSourceType        `json:"source"`
 	Title            string                    `json:"title"`
 	CurrentPath      string                    `json:"current_path"`

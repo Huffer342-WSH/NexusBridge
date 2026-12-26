@@ -18,6 +18,31 @@ import (
 	"nexusbridge/internal/core"
 )
 
+// handleQBFiles 查询或修改指定任务的文件，拒绝未知操作字段。
+func (s *Server) handleQBFiles(w http.ResponseWriter, r *http.Request) {
+	hash := chi.URLParam(r, "hash")
+	var result core.QBFileList
+	var err error
+	if r.Method == http.MethodGet {
+		result, err = s.torrents.QBFiles(r.Context(), hash)
+	} else {
+		var request core.QBFileRequest
+		decoder := json.NewDecoder(http.MaxBytesReader(w, r.Body, 8<<20))
+		decoder.DisallowUnknownFields()
+		if err := decoder.Decode(&request); err != nil || decoder.Decode(new(any)) != io.EOF {
+			writeError(w, http.StatusBadRequest, fmt.Errorf("无效的文件操作请求"))
+			return
+		}
+		result, err = s.torrents.UpdateQBFiles(r.Context(), hash, request)
+	}
+	if err != nil {
+		writeError(w, http.StatusBadRequest, err)
+		return
+	}
+	w.Header().Set("Cache-Control", "no-store")
+	writeJSON(w, http.StatusOK, result)
+}
+
 func (s *Server) handleTorrents(w http.ResponseWriter, r *http.Request) {
 	offset, err := queryInt(r, "offset", 0)
 	if err != nil {

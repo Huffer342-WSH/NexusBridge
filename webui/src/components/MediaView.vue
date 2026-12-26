@@ -25,6 +25,8 @@ import type { MediaFilterOptions, Site, Torrent, TorrentPageQuery } from '../typ
 import { formatByteSize, formatByteSpeed } from '../utils/format';
 import MediaQuickSettings from './MediaQuickSettings.vue';
 import QBDeleteButton from './QBDeleteButton.vue';
+import QBFileManager from './QBFileManager.vue';
+import QBFileSummary from './QBFileSummary.vue';
 import TorrentStatusControl from './TorrentStatusControl.vue';
 
 const props = defineProps<{
@@ -47,6 +49,8 @@ const emit = defineEmits<{
 
 const route = useRoute();
 const router = useRouter();
+const managerHash = ref('');
+const summaries = ref<Record<string, { count: number; playable: boolean }>>({});
 const activeSite = ref('all');
 const query = ref('');
 const includePinned = ref(true);
@@ -474,9 +478,22 @@ function markCoverFailed(torrent: Torrent) {
 /** 在浏览器新标签页打开已关联 qB 任务的播放页。 */
 function openPlayback(torrent: Torrent) {
   if (!torrent.qb_status?.added) return;
+  const hash = torrent.qb_status.hash;
+  if (hash && summaries.value[hash]?.playable === false) {
+    managerHash.value = hash;
+    return;
+  }
+  let file = '';
+  try {
+    if (hash) file = localStorage.getItem('nexusbridge.last-file.' + hash) || file;
+  } catch {
+    /* 本地存储不可用时采用默认选集。 */
+  }
+  const query = file ? { file } : {};
   const target = router.resolve({
     name: 'playback',
     params: { site_id: torrent.site_id, torrent_id: torrent.id },
+    query,
   });
   window.open(target.href, '_blank', 'noopener,noreferrer');
 }
@@ -800,6 +817,14 @@ async function deleteQBTask(deleteFiles: boolean) {
           </NSpace>
 
           <div v-if="torrent.qb_status?.added" class="qb-status-block">
+            <QBFileSummary
+              v-if="torrent.qb_status.hash"
+              :key="torrent.qb_status.hash"
+              :hash="torrent.qb_status.hash"
+              :complete="(torrent.qb_status.progress ?? 0) >= 1"
+              @summary="(hash, summary) => (summaries[hash] = summary)"
+              @open="managerHash = torrent.qb_status.hash!"
+            />
             <div class="qb-status-header">
               <span class="muted">最近同步</span>
               <NSpace align="center" size="small">
@@ -807,6 +832,7 @@ async function deleteQBTask(deleteFiles: boolean) {
                   formatDate(torrent.qb_status.fetched_at)
                 }}</span>
                 <QBDeleteButton
+                  :file-count="summaries[torrent.qb_status.hash ?? '']?.count"
                   :loading="Boolean(deletingHash)"
                   :error="deleteTarget === torrent ? deleteError : undefined"
                   @confirm="(deleteFiles) => deleteTorrent(torrent, deleteFiles)"
@@ -852,5 +878,12 @@ async function deleteQBTask(deleteFiles: boolean) {
     </NCard>
 
     <MediaQuickSettings v-model="displaySettings" />
+    <QBFileManager
+      v-if="managerHash"
+      :key="managerHash"
+      :hash="managerHash"
+      @close="managerHash = ''"
+      @changed="emitQuery"
+    />
   </section>
 </template>
