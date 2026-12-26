@@ -337,12 +337,6 @@ export type SeriesDetail = SeriesSummary & {
   videos: SeriesVideo[];
 };
 
-export type SeriesSaveRequest = {
-  name: string;
-  directories: string[];
-  episode_number_detection: boolean;
-};
-
 export type SeriesSelectionRequest = {
   path: string;
 };

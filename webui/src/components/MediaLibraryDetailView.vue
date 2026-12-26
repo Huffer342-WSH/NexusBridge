@@ -1,8 +1,8 @@
 <!-- 媒体库内容页统一展示直接子媒体库与当前节点扫描到的媒体。 -->
 <script setup lang="ts">
-import { ChevronRight, Film, FolderOpen, Play, RefreshCw } from '@lucide/vue';
+import { ChevronRight, Film, FolderOpen, Play, RefreshCw, Search } from '@lucide/vue';
 import { computed, ref, watch } from 'vue';
-import { NAlert, NButton, NCard, NEmpty, NIcon, NSpin } from 'naive-ui';
+import { NAlert, NButton, NCard, NEmpty, NIcon, NInput, NSelect, NSpin } from 'naive-ui';
 import { useRoute, useRouter } from 'vue-router';
 import { api } from '../api';
 import type { MediaLibraryDetail, MediaLibrarySummary, SeriesVideo } from '../types';
@@ -17,7 +17,86 @@ const scanning = ref(false);
 const error = ref('');
 
 const libraryID = computed(() => String(route.params.library_id ?? ''));
+const sortOptions = [
+  { label: '默认顺序', value: 'default' },
+  { label: '修改时间 · 最新优先', value: 'time-desc' },
+  { label: '修改时间 · 最早优先', value: 'time-asc' },
+  { label: '名称 · 升序', value: 'name-asc' },
+  { label: '名称 · 降序', value: 'name-desc' },
+  { label: '文件大小 · 从大到小', value: 'size-desc' },
+  { label: '文件大小 · 从小到大', value: 'size-asc' },
+];
+const sortOrder = ref('default');
+const sortKey = computed(() => `nexusbridge.library.sort.${libraryID.value}`);
+const search = ref('');
+const keyword = computed(() => search.value.trim().toLowerCase());
+const collator = new Intl.Collator('zh-CN', { numeric: true, sensitivity: 'base' });
+const dateFormat = new Intl.DateTimeFormat('zh-CN', {
+  year: 'numeric',
+  month: '2-digit',
+  day: '2-digit',
+  hour: '2-digit',
+  minute: '2-digit',
+  hourCycle: 'h23',
+});
+
+function changeSort(value: string) {
+  sortOrder.value = value;
+  try {
+    localStorage.setItem(sortKey.value, value);
+  } catch {
+    // 浏览器禁用本地存储时仍可在当前页面切换顺序。
+  }
+}
+
+function timestamp(value: string) {
+  return !value || value.startsWith('0001-') ? NaN : Date.parse(value);
+}
+
+function displayTime(value: string) {
+  const time = timestamp(value);
+  return Number.isFinite(time) ? dateFormat.format(time) : '时间未知';
+}
+
+/** 保留子库在前的分组，缺失时间的条目始终排在组末。 */
+function sortEntries<T extends { name: string }>(items: T[], time: (item: T) => string, size?: (item: T) => number) {
+  const [field, order] = sortOrder.value.split('-');
+  if (field === 'default' || (field === 'size' && !size)) return items;
+  const direction = order === 'desc' ? -1 : 1;
+  return items.sort((a, b) => {
+    let delta = 0;
+    if (field === 'time') {
+      const left = timestamp(time(a));
+      const right = timestamp(time(b));
+      if (Number.isFinite(left) !== Number.isFinite(right)) return Number.isFinite(left) ? -1 : 1;
+      delta = left - right;
+    } else if (field === 'size' && size) {
+      delta = size(a) - size(b);
+    } else {
+      delta = collator.compare(a.name, b.name);
+    }
+    return delta * direction || collator.compare(a.name, b.name);
+  });
+}
+
 const children = computed(() => libraries.value.filter((item) => item.parent_id === libraryID.value));
+const visibleChildren = computed(() =>
+  sortEntries(
+    children.value.filter((item) => item.name.toLowerCase().includes(keyword.value)),
+    (item) => item.updated_at,
+  ),
+);
+const visibleVideos = computed(() =>
+  sortEntries(
+    (detail.value?.videos ?? []).filter((item) =>
+      [item.name, item.relative_path, item.episode_label].some((text) => text?.toLowerCase().includes(keyword.value)),
+    ),
+    (item) => item.modified_at,
+    (item) => item.size,
+  ),
+);
+const total = computed(() => children.value.length + (detail.value?.videos.length ?? 0));
+const visibleCount = computed(() => visibleChildren.value.length + visibleVideos.value.length);
 const breadcrumbs = computed(() => {
   const byID = new Map(libraries.value.map((item) => [item.id, item]));
   const result: MediaLibrarySummary[] = [];
@@ -102,7 +181,21 @@ function mediaDescription(item: SeriesVideo) {
   return `${item.relative_path} · ${size}`;
 }
 
-watch(libraryID, loadLibrary, { immediate: true });
+watch(
+  libraryID,
+  () => {
+    search.value = '';
+    sortOrder.value = 'default';
+    try {
+      const saved = localStorage.getItem(sortKey.value);
+      if (saved && sortOptions.some((option) => option.value === saved)) sortOrder.value = saved;
+    } catch {
+      // 无法读取偏好时保留默认顺序。
+    }
+    void loadLibrary();
+  },
+  { immediate: true },
+);
 </script>
 
 <template>
@@ -130,41 +223,46 @@ watch(libraryID, loadLibrary, { immediate: true });
       <NCard :bordered="false" class="library-content-panel">
         <template #header>
           <div class="panel-title">
-            <span>内容</span><small>{{ children.length + (detail?.videos.length ?? 0) }}</small>
+            <span
+              >内容 <small>{{ keyword ? `${visibleCount} / ${total}` : total }}</small></span
+            >
+            <div class="library-tools">
+              <NInput v-model:value="search" clearable placeholder="搜索名称或相对路径" aria-label="搜索库内内容">
+                <template #prefix><NIcon :component="Search" /></template>
+              </NInput>
+              <NSelect :value="sortOrder" :options="sortOptions" aria-label="内容排序" @update:value="changeSort" />
+            </div>
           </div>
         </template>
-        <NEmpty
-          v-if="!children.length && !detail?.videos.length"
-          description="当前媒体库没有下级或扫描媒体"
-        />
+        <NEmpty v-if="!visibleCount" :description="keyword ? '没有匹配的内容' : '当前媒体库没有下级或扫描媒体'" />
         <div v-else class="library-entry-list">
-          <button v-for="item in children" :key="`library:${item.id}`" type="button" @click="openLibrary(item)">
+          <button v-for="item in visibleChildren" :key="`library:${item.id}`" type="button" @click="openLibrary(item)">
             <span class="library-entry-icon">
               <NIcon :component="item.kind === 'series' ? Film : FolderOpen" size="24" />
             </span>
             <span class="library-entry-copy">
               <strong>{{ item.name }}</strong>
-              <small>{{ item.available_video_count }} / {{ item.video_count }} 个媒体可用</small>
+              <small
+                >{{ item.available_video_count }} / {{ item.video_count }} 个媒体可用 · 更新于
+                {{ displayTime(item.updated_at) }}</small
+              >
               <small>{{ item.directories.map((directory) => directory.path).join(' · ') }}</small>
             </span>
             <NIcon :component="ChevronRight" />
           </button>
           <button
-            v-for="item in detail?.videos ?? []"
+            v-for="item in visibleVideos"
             :key="`media:${item.path}`"
             type="button"
             :disabled="!item.available"
             @click="openMedia(item)"
           >
-            <MediaThumbnail
-              :src="item.thumbnail_url"
-              :alt="`${item.name} 缩略图`"
-              media-type="video"
-              size="compact"
-            />
+            <MediaThumbnail :src="item.thumbnail_url" :alt="`${item.name} 缩略图`" media-type="video" size="compact" />
             <span class="library-entry-copy">
               <strong>{{ item.episode_label || item.name }}</strong>
-              <small>{{ mediaDescription(item) }}</small>
+              <small :title="mediaDescription(item)"
+                >修改于 {{ displayTime(item.modified_at) }} · {{ mediaDescription(item) }}</small
+              >
             </span>
             <NIcon :component="Play" />
           </button>
@@ -231,10 +329,25 @@ watch(libraryID, loadLibrary, { immediate: true });
 .panel-title {
   justify-content: space-between;
   gap: 12px;
+  flex-wrap: wrap;
+}
+
+.library-tools {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 196px;
+  gap: 8px;
+  width: min(100%, 460px);
+  min-width: 0;
+}
+
+.panel-title small {
+  font-size: 13px;
+  font-weight: 400;
 }
 
 .library-entry-list {
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
   gap: 8px;
 }
 
@@ -285,7 +398,12 @@ watch(libraryID, loadLibrary, { immediate: true });
   opacity: 0.55;
 }
 
-@media (max-width: 640px) {
+@media (max-width: 720px) {
+  .library-tools {
+    width: 100%;
+    grid-template-columns: minmax(0, 1fr);
+  }
+
   .library-content-heading {
     align-items: stretch;
     flex-direction: column;

@@ -56,9 +56,7 @@ import type {
   SiteFetchJob,
   SiteFetchRequest,
   SeriesDetail,
-  SeriesSaveRequest,
   SeriesSelectionRequest,
-  SeriesSummary,
   MediaLibraryDetail,
   MediaLibrarySaveRequest,
   MediaLibrarySummary,
@@ -185,20 +183,6 @@ export const api = {
       method: 'PUT',
       body: JSON.stringify(settings),
     }),
-  getSeries: () => request<SeriesSummary[]>('/api/series'),
-  getSeriesDetail: (id: string) => request<SeriesDetail>(`/api/series/${encodeURIComponent(id)}`),
-  createSeries: (payload: SeriesSaveRequest) =>
-    request<SeriesDetail>('/api/series', {
-      method: 'POST',
-      body: JSON.stringify(payload),
-    }),
-  updateSeries: (id: string, payload: SeriesSaveRequest) =>
-    request<SeriesDetail>(`/api/series/${encodeURIComponent(id)}`, {
-      method: 'PUT',
-      body: JSON.stringify(payload),
-    }),
-  deleteSeries: (id: string) => request<DeletedResult>(`/api/series/${encodeURIComponent(id)}`, { method: 'DELETE' }),
-  scanSeries: (id: string) => request<SeriesDetail>(`/api/series/${encodeURIComponent(id)}/scan`, { method: 'POST' }),
   selectSeriesVideo: (id: string, payload: SeriesSelectionRequest) =>
     request<SeriesDetail>(`/api/series/${encodeURIComponent(id)}/selection`, {
       method: 'POST',
