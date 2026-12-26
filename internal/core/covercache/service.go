@@ -7,24 +7,26 @@ import (
 	"encoding/hex"
 	"errors"
 	"fmt"
-	"net"
 	"os"
 	"path/filepath"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"nexusbridge/internal/storage"
 )
 
 const (
-	currentAttemptVersion = 4
+	currentAttemptVersion = 5
+	initialRetryDelay     = 30 * time.Second
+	maxRetryDelay         = 30 * time.Minute
 
 	// StatusPending 表示缓存正在准备或上次准备被进程中断。
 	StatusPending = "pending"
 	// StatusReady 表示缓存文件和元数据均已保存。
 	StatusReady = "ready"
-	// StatusFailed 表示当前源地址下载失败且不会自动重试。
+	// StatusFailed 表示当前源地址下载失败，冷却后可按需重试。
 	StatusFailed = "failed"
 )
 
@@ -68,6 +70,7 @@ type Service struct {
 	downloader Downloader
 	root       string
 	locks      sync.Map
+	retrySince atomic.Pointer[time.Time]
 }
 
 // New 创建封面缓存服务并准备缓存根目录。
@@ -91,6 +94,12 @@ func New(repository Repository, downloader Downloader, root string) (*Service, e
 		return nil, fmt.Errorf("create cover cache root: %w", err)
 	}
 	return &Service{repository: repository, downloader: downloader, root: absoluteRoot}, nil
+}
+
+// RetryFailures 使网络设置改变之前的失败记录可立即重新请求，已缓存的图片仍然有效。
+func (s *Service) RetryFailures() {
+	now := time.Now()
+	s.retrySince.Store(&now)
 }
 
 // GetCover 返回有效的本地封面；缓存未命中时同步下载并持久化。
@@ -119,7 +128,10 @@ func (s *Service) GetCover(ctx context.Context, source Source) (Result, error) {
 	if sameSource && record.Status == StatusReady && hasPrevious {
 		return previous, nil
 	}
-	if sameSource && record.Status == StatusFailed && record.AttemptVersion >= currentAttemptVersion {
+	retrySince := s.retrySince.Load()
+	sameAttempt := sameSource && record.AttemptVersion >= currentAttemptVersion &&
+		(retrySince == nil || !record.LastFailedAt.Before(*retrySince))
+	if sameAttempt && record.Status == StatusFailed && time.Now().Before(nextAttempt(record)) {
 		if hasPrevious {
 			return previous, nil
 		}
@@ -130,8 +142,9 @@ func (s *Service) GetCover(ctx context.Context, source Source) (Result, error) {
 	if !exists {
 		pending = storage.CoverCacheRecord{SiteID: source.SiteID, TorrentID: source.TorrentID}
 	}
-	if !sameSource {
+	if !sameAttempt {
 		pending.FailCount = 0
+		pending.LastFailedAt = time.Time{}
 	}
 	pending.SiteID = source.SiteID
 	pending.TorrentID = source.TorrentID
@@ -148,28 +161,16 @@ func (s *Service) GetCover(ctx context.Context, source Source) (Result, error) {
 		err = validateDownload(download)
 	}
 	if err != nil {
-		if transientCoverDownloadError(err) {
-			if ctx.Err() == nil {
-				retryable := pending
-				retryable.LastError = err.Error()
-				retryable.LastFailedAt = time.Now().UTC()
-				retryable.FailCount++
-				if saveErr := s.repository.UpsertCoverCache(ctx, retryable); saveErr != nil && !hasPrevious {
-					return Result{}, errors.Join(err, fmt.Errorf("save retryable cover failure: %w", saveErr))
-				}
+		// 离开页面取消的请求不代表图片源故障，下一次访问可立即再试。
+		if ctx.Err() == nil && s.retrySince.Load() == retrySince {
+			failed := pending
+			failed.Status = StatusFailed
+			failed.LastError = err.Error()
+			failed.LastFailedAt = time.Now().UTC()
+			failed.FailCount++
+			if saveErr := s.repository.UpsertCoverCache(ctx, failed); saveErr != nil && !hasPrevious {
+				return Result{}, errors.Join(err, fmt.Errorf("save cover failure: %w", saveErr))
 			}
-			if hasPrevious {
-				return previous, nil
-			}
-			return Result{}, err
-		}
-		failed := pending
-		failed.Status = StatusFailed
-		failed.LastError = err.Error()
-		failed.LastFailedAt = time.Now().UTC()
-		failed.FailCount++
-		if saveErr := s.repository.UpsertCoverCache(ctx, failed); saveErr != nil {
-			return Result{}, errors.Join(err, fmt.Errorf("save cover failure: %w", saveErr))
 		}
 		if hasPrevious {
 			return previous, nil
@@ -215,13 +216,13 @@ func (s *Service) GetCover(ctx context.Context, source Source) (Result, error) {
 	}, nil
 }
 
-// transientCoverDownloadError 判断下载错误是否适合由后续请求再次尝试。
-func transientCoverDownloadError(err error) bool {
-	if errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) {
-		return true
+// nextAttempt 根据连续失败次数退避。只在再次请求封面时重试，不启动后台下载。
+func nextAttempt(record storage.CoverCacheRecord) time.Time {
+	delay := initialRetryDelay
+	for i := 1; i < record.FailCount && delay < maxRetryDelay; i++ {
+		delay *= 2
 	}
-	var networkError net.Error
-	return errors.As(err, &networkError) && networkError.Timeout()
+	return record.LastFailedAt.Add(min(delay, maxRetryDelay))
 }
 
 func (s *Service) cachedResult(record storage.CoverCacheRecord) (Result, bool) {

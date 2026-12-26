@@ -63,6 +63,7 @@ func (a *App) fetchSiteResource(ctx context.Context, site runtimeSite, targetURL
 		timeout = defaultSiteRequestTimeout
 	}
 	return fetcher.FetchTorrentsURL(ctx, targetURL, fetcher.FetchOptions{
+		Client:  &http.Client{Transport: &a.httpTransport},
 		BaseURL: site.BaseURL, CookieResolver: resolver, Headers: headers, Timeout: timeout,
 		Logger: slog.Default(), LogRequest: opts.LogRequest, LogSensitive: a.cfg.Logging.LogSensitiveFetch,
 	})
@@ -119,6 +120,7 @@ func (a *App) downloadRecoveryTorrentURL(ctx context.Context, rawURL string, req
 		})
 	} else {
 		result, err = fetcher.FetchTorrentsURL(ctx, targetURL.String(), fetcher.FetchOptions{
+			Client:  &http.Client{Transport: &a.httpTransport},
 			Headers: headers, Timeout: defaultSiteRequestTimeout, Logger: slog.Default(), LogRequest: true,
 			LogSensitive: a.cfg.Logging.LogSensitiveFetch,
 		})

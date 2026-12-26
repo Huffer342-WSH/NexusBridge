@@ -1,19 +1,22 @@
-// Package network 管理 NexusBridge 启动前需要写入的代理环境变量。
+// Package network 管理 NexusBridge 的出站 HTTP 代理与直连规则。
 package network
 
 import (
 	"fmt"
+	"net/http"
 	"net/url"
-	"os"
 	"strings"
+	"sync/atomic"
+
+	"golang.org/x/net/http/httpproxy"
 )
 
 const (
-	// ProxyModeSystem 恢复进程启动时继承的系统代理环境变量。
+	// ProxyModeSystem 使用进程继承的系统代理。
 	ProxyModeSystem = "system"
-	// ProxyModeManual 将用户填写的代理地址写入 HTTP_PROXY 和 HTTPS_PROXY。
+	// ProxyModeManual 对 HTTP 和 HTTPS 使用指定代理。
 	ProxyModeManual = "manual"
-	// ProxyModeDirect 清除 HTTP_PROXY 和 HTTPS_PROXY。
+	// ProxyModeDirect 对全部地址使用直连。
 	ProxyModeDirect = "direct"
 	// DefaultNoProxy 是网络设置页面可恢复的默认直连规则，一行一项。
 	DefaultNoProxy = `localhost
@@ -43,18 +46,6 @@ st.dl.eccdnx.com
 *yuanshen.com
 ug.local`
 )
-
-type environmentValue struct {
-	value string
-	set   bool
-}
-
-var originalProxyEnvironment = map[string]environmentValue{
-	"HTTP_PROXY":  readEnvironment("HTTP_PROXY"),
-	"http_proxy":  readEnvironment("http_proxy"),
-	"HTTPS_PROXY": readEnvironment("HTTPS_PROXY"),
-	"https_proxy": readEnvironment("https_proxy"),
-}
 
 // NormalizeProxyMode 返回规范化后的代理模式，空值兼容为系统代理。
 func NormalizeProxyMode(mode string) string {
@@ -128,31 +119,55 @@ func NormalizeNoProxyLines(value string) string {
 	return strings.Join(lines, "\n")
 }
 
-// ApplyEnvironment 按设置写入标准 HTTP 代理环境变量，并为 qB 地址补充 NO_PROXY。
-func ApplyEnvironment(mode, proxyURL, noProxy, qbURL string) error {
-	mode = NormalizeProxyMode(mode)
-	if err := ValidateProxyConfig(mode, proxyURL); err != nil {
-		return err
-	}
-	switch mode {
+// Transport 为同一应用内的所有请求共享连接池，切换代理时不中断已发出的请求。
+type Transport struct {
+	current atomic.Pointer[http.Transport]
+}
+
+// NewHTTPTransport 按本次设置构造独立的代理选择器，避免标准库缓存首次请求的环境变量。
+func NewHTTPTransport(mode, proxyURL, noProxy, qbURL string) (*http.Transport, error) {
+	cfg := httpproxy.FromEnvironment()
+	switch NormalizeProxyMode(mode) {
 	case ProxyModeSystem:
-		for name, value := range originalProxyEnvironment {
-			if err := restoreEnvironment(name, value); err != nil {
-				return err
-			}
-		}
 	case ProxyModeManual:
-		if err := setProxyEnvironment(proxyURL); err != nil {
-			return err
+		proxy, err := ParseManualProxyURL(proxyURL)
+		if err != nil {
+			return nil, err
 		}
+		cfg.HTTPProxy, cfg.HTTPSProxy = proxy.String(), proxy.String()
 	case ProxyModeDirect:
-		for name := range originalProxyEnvironment {
-			if err := os.Unsetenv(name); err != nil {
-				return fmt.Errorf("clear %s: %w", name, err)
-			}
-		}
+		cfg.HTTPProxy, cfg.HTTPSProxy = "", ""
+	default:
+		return nil, fmt.Errorf("network.mode must be system, manual or direct")
 	}
-	return setNoProxyEnvironment(noProxy, qbURL)
+	cfg.NoProxy = EnvironmentNoProxy(noProxy, qbURL)
+	resolve := cfg.ProxyFunc()
+	base, ok := http.DefaultTransport.(*http.Transport)
+	if !ok {
+		return nil, fmt.Errorf("unexpected default HTTP transport %T", http.DefaultTransport)
+	}
+	transport := base.Clone()
+	transport.Proxy = func(req *http.Request) (*url.URL, error) { return resolve(req.URL) }
+	return transport, nil
+}
+
+// Replace 让新请求立即采用新连接池，并释放旧池中的空闲连接。
+func (t *Transport) Replace(next *http.Transport) {
+	if previous := t.current.Swap(next); previous != nil {
+		previous.CloseIdleConnections()
+	}
+}
+
+// RoundTrip 按发出请求时生效的网络设置发送请求。
+func (t *Transport) RoundTrip(req *http.Request) (*http.Response, error) {
+	return t.current.Load().RoundTrip(req)
+}
+
+// CloseIdleConnections 释放当前连接池中的空闲连接。
+func (t *Transport) CloseIdleConnections() {
+	if active := t.current.Load(); active != nil {
+		active.CloseIdleConnections()
+	}
 }
 
 // EnvironmentNoProxy 将页面规则转换为 Go 标准库可识别的 NO_PROXY 值。
@@ -190,6 +205,9 @@ func EnvironmentNoProxy(noProxy, qbURL string) string {
 // normalizeNoProxyValue 将界面中的通配符转换为 NO_PROXY 支持的 CIDR 或域名规则。
 func normalizeNoProxyValue(value string) []string {
 	value = strings.TrimSpace(value)
+	if value == "*" {
+		return []string{"*"}
+	}
 	if cidr := wildcardIPv4CIDR(value); cidr != "" {
 		return []string{cidr}
 	}
@@ -240,41 +258,4 @@ func wildcardIPv4CIDR(value string) string {
 		}
 	}
 	return strings.Join(octets, ".") + fmt.Sprintf("/%d", fixed*8)
-}
-
-func readEnvironment(name string) environmentValue {
-	value, set := os.LookupEnv(name)
-	return environmentValue{value: value, set: set}
-}
-
-func restoreEnvironment(name string, value environmentValue) error {
-	if !value.set {
-		return os.Unsetenv(name)
-	}
-	if err := os.Setenv(name, value.value); err != nil {
-		return fmt.Errorf("restore %s: %w", name, err)
-	}
-	return nil
-}
-
-func setProxyEnvironment(proxyURL string) error {
-	if !strings.Contains(proxyURL, "://") {
-		proxyURL = "http://" + strings.TrimSpace(proxyURL)
-	}
-	for _, name := range []string{"HTTP_PROXY", "http_proxy", "HTTPS_PROXY", "https_proxy"} {
-		if err := os.Setenv(name, proxyURL); err != nil {
-			return fmt.Errorf("set %s: %w", name, err)
-		}
-	}
-	return nil
-}
-
-func setNoProxyEnvironment(noProxy, qbURL string) error {
-	value := EnvironmentNoProxy(noProxy, qbURL)
-	for _, name := range []string{"NO_PROXY", "no_proxy"} {
-		if err := os.Setenv(name, value); err != nil {
-			return fmt.Errorf("set %s: %w", name, err)
-		}
-	}
-	return nil
 }

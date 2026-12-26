@@ -2,6 +2,7 @@ package core
 
 import (
 	"context"
+	"strings"
 
 	"nexusbridge/internal/config"
 	"nexusbridge/internal/network"
@@ -16,27 +17,36 @@ func (a *App) GetNetworkConfig(ctx context.Context) config.NetworkConfig {
 // SaveNetworkConfig 保存网络代理设置。
 func (a *App) SaveNetworkConfig(ctx context.Context, cfg config.NetworkConfig) (config.NetworkConfig, error) {
 	cfg.Mode = network.NormalizeProxyMode(cfg.Mode)
+	cfg.ProxyURL = strings.TrimSpace(cfg.ProxyURL)
 	cfg.NoProxy = network.NormalizeNoProxyLines(cfg.NoProxy)
 	if cfg.NoProxy == "" {
 		cfg.NoProxy = network.DefaultNoProxy
 	}
-	if err := network.ValidateProxyConfig(cfg.Mode, cfg.ProxyURL); err != nil {
+	a.networkMu.Lock()
+	defer a.networkMu.Unlock()
+	transport, err := network.NewHTTPTransport(cfg.Mode, cfg.ProxyURL, cfg.NoProxy, a.effectiveQBConfig(ctx).URL)
+	if err != nil {
 		return config.NetworkConfig{}, err
 	}
 	if err := a.store.SaveSetting(ctx, storage.NetworkSettingKey, cfg); err != nil {
 		return config.NetworkConfig{}, err
 	}
-	if err := a.applyNetworkConfig(ctx); err != nil {
-		return config.NetworkConfig{}, err
-	}
+	a.httpTransport.Replace(transport)
+	a.coverCache.RetryFailures()
 	return cfg, nil
 }
 
-// applyNetworkConfig 将数据库中已保存的网络代理设置写入进程环境变量。
+// applyNetworkConfig 在启动或 qB 地址变更后重新计算代理及直连规则。
 func (a *App) applyNetworkConfig(ctx context.Context) error {
+	a.networkMu.Lock()
+	defer a.networkMu.Unlock()
 	cfg := a.effectiveNetworkConfig(ctx)
-	qbCfg := a.effectiveQBConfig(ctx)
-	return network.ApplyEnvironment(cfg.Mode, cfg.ProxyURL, cfg.NoProxy, qbCfg.URL)
+	transport, err := network.NewHTTPTransport(cfg.Mode, cfg.ProxyURL, cfg.NoProxy, a.effectiveQBConfig(ctx).URL)
+	if err != nil {
+		return err
+	}
+	a.httpTransport.Replace(transport)
+	return nil
 }
 
 // effectiveNetworkConfig 合并配置文件和数据库中的网络代理设置。
@@ -47,6 +57,7 @@ func (a *App) effectiveNetworkConfig(ctx context.Context) config.NetworkConfig {
 		cfg = stored
 	}
 	cfg.Mode = network.NormalizeProxyMode(cfg.Mode)
+	cfg.ProxyURL = strings.TrimSpace(cfg.ProxyURL)
 	cfg.NoProxy = network.NormalizeNoProxyLines(cfg.NoProxy)
 	if cfg.NoProxy == "" {
 		cfg.NoProxy = network.DefaultNoProxy

@@ -12,6 +12,7 @@ import (
 	"nexusbridge/internal/core/covercache"
 	"nexusbridge/internal/core/subtitleartifact"
 	"nexusbridge/internal/core/videothumbnail"
+	"nexusbridge/internal/network"
 	"nexusbridge/internal/parser"
 	"nexusbridge/internal/qbittorrent"
 	"nexusbridge/internal/storage"
@@ -34,6 +35,8 @@ type App struct {
 	qbRuntimeReady       bool
 	pinnedMu             sync.RWMutex
 	pinnedBySite         map[string]map[storage.TorrentKey]int
+	networkMu            sync.Mutex
+	httpTransport        network.Transport
 	mihomoMu             sync.Mutex
 	qbCached             *qbittorrent.Client
 	qbCacheKey           string
@@ -203,5 +206,6 @@ func (a *App) Close() error {
 	a.fetchWG.Wait()
 	a.maintenanceWG.Wait()
 	a.subtitleWG.Wait()
+	a.httpTransport.CloseIdleConnections()
 	return a.store.Close()
 }

@@ -45,7 +45,7 @@ ug.local`;
     <NCard :bordered="false">
       <div>
         <h2>网络代理</h2>
-        <p class="muted">应用通过标准代理环境变量配置网络访问；qBittorrent 地址会自动追加到 NO_PROXY。</p>
+        <p class="muted">网络设置用于站点、封面和模板请求。qBittorrent 地址会自动加入直连列表。</p>
       </div>
     </NCard>
 
@@ -85,7 +85,7 @@ ug.local`;
           </template>
           恢复默认 NO_PROXY
         </NButton>
-        <p class="muted">规则一行一项；保存后需重启 NexusBridge，Go 标准库才会重新读取代理环境变量。</p>
+        <p class="muted">直连规则每行一项。保存后新请求立即生效，已失败的封面可重新加载。</p>
         <NButton type="primary" attr-type="submit">
           <template #icon>
             <NIcon :component="Network" />

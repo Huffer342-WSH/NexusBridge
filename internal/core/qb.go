@@ -281,7 +281,7 @@ func (a *App) qbClient(ctx context.Context) (*qbittorrent.Client, error) {
 	if a.qbCached != nil && a.qbCacheKey == cacheKey {
 		return a.qbCached, nil
 	}
-	client, err := qbittorrent.New(qbittorrent.Config{
+	client, err := qbittorrent.NewWithTransport(qbittorrent.Config{
 		AuthMode: cfg.AuthMode,
 		URL:      cfg.URL,
 		APIKey:   cfg.APIKey,
@@ -290,7 +290,7 @@ func (a *App) qbClient(ctx context.Context) (*qbittorrent.Client, error) {
 		Password: cfg.Password,
 		Category: cfg.Category,
 		Tags:     cfg.Tags,
-	})
+	}, &a.httpTransport)
 	if err != nil {
 		return nil, err
 	}
