@@ -391,6 +391,7 @@ h3 {
 }
 
 .media-layout-card .media-item .n-card-content {
+  align-content: start;
   grid-template-columns: minmax(0, 1fr);
 }
 
@@ -817,6 +818,7 @@ h3 {
 
 .qb-status-header {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   justify-content: space-between;
   gap: 8px;

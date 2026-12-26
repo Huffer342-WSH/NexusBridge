@@ -7,6 +7,22 @@ test.beforeEach(async ({ request }) => {
   expect(await fixture.text()).toBe(process.env.NB_TEST_HASH);
 });
 
+test('同排卡片撑高时标题和标签仍紧跟封面', async ({ page }) => {
+  await page.goto('/media');
+  const card = page.locator('.media-layout-card .media-item').first();
+  await expect(card.locator('.media-title-row')).toBeVisible();
+  const positions = () =>
+    card.evaluate((item) =>
+      ['.media-title-row', '.media-tags', '.media-metrics'].map(
+        (selector) => item.querySelector(selector)!.getBoundingClientRect().top - item.getBoundingClientRect().top,
+      ),
+    );
+  const before = await positions();
+  // 模拟同排另一张卡片展开 qB 状态后增加的行高。
+  await card.evaluate((item) => (item.style.minHeight = `${item.offsetHeight + 240}px`));
+  expect(await positions()).toEqual(before);
+});
+
 test('预览和管理下载文件，返回媒体页时立即请求 qB 状态', async ({ page }) => {
   await page.goto('/media');
   await page.getByRole('button', { name: '下载 Local browser', exact: true }).click();

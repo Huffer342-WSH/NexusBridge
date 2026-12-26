@@ -819,18 +819,18 @@ async function deleteQBTask(deleteFiles: boolean) {
               @open="managerHash = torrent.qb_status.hash!"
             />
             <div class="qb-status-header">
-              <span class="muted">最近同步</span>
               <NSpace align="center" size="small">
+                <span class="muted">最近同步</span>
                 <span v-if="torrent.qb_status.fetched_at" class="muted">{{
                   formatDate(torrent.qb_status.fetched_at)
                 }}</span>
-                <QBDeleteButton
-                  :file-count="summaries[torrent.qb_status.hash ?? '']?.count"
-                  :loading="Boolean(deletingHash)"
-                  :error="deleteTarget === torrent ? deleteError : undefined"
-                  @confirm="(deleteFiles) => deleteTorrent(torrent, deleteFiles)"
-                />
               </NSpace>
+              <QBDeleteButton
+                :file-count="summaries[torrent.qb_status.hash ?? '']?.count"
+                :loading="Boolean(deletingHash)"
+                :error="deleteTarget === torrent ? deleteError : undefined"
+                @confirm="(deleteFiles) => deleteTorrent(torrent, deleteFiles)"
+              />
             </div>
             <NSpace v-if="torrent.qb_status?.added" size="small" class="qb-status-tags">
               <NTag v-if="torrent.qb_status.category" size="small" type="info">{{ torrent.qb_status.category }}</NTag>
