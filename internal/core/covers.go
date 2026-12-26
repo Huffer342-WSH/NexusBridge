@@ -32,7 +32,7 @@ type CoverImage struct {
 }
 
 // FetchTorrentCover 优先使用站点封面及其缓存，失败时尝试同一种子的已下载文件。
-func (a *App) FetchTorrentCover(ctx context.Context, siteID, torrentID string) (CoverImage, error) {
+func (a *App) FetchTorrentCover(ctx context.Context, siteID, torrentID string, imageOnly bool) (CoverImage, error) {
 	torrent, err := a.getTorrent(ctx, siteID, torrentID)
 	if err != nil {
 		return CoverImage{}, err
@@ -49,7 +49,7 @@ func (a *App) FetchTorrentCover(ctx context.Context, siteID, torrentID string) (
 	if hash == "" {
 		return CoverImage{}, siteErr
 	}
-	return a.FetchQBCover(ctx, hash, nil)
+	return a.FetchQBCover(ctx, hash, nil, imageOnly)
 }
 
 func (a *App) siteCover(ctx context.Context, torrent Torrent) (CoverImage, error) {

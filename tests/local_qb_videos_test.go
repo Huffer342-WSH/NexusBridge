@@ -98,6 +98,10 @@ func TestLocalQBVideoCatalog(t *testing.T) {
 			if cover.Code != 200 || !bytes.Equal(cover.Body.Bytes(), poster) {
 				t.Fatal("同任务图片应优先于视频截图")
 			}
+			frame := getCatalogCover(t, h, v.ThumbnailURL)
+			if _, err := jpeg.Decode(bytes.NewReader(frame.Body.Bytes())); err != nil || frame.Code != 200 {
+				t.Fatalf("多视频任务应另有可解码的文件截图：%s", v.ThumbnailURL)
+			}
 		}
 	}
 	siteCover := getCatalogCover(t, h, "/api/torrents/test-site/1/cover")
@@ -105,6 +109,12 @@ func TestLocalQBVideoCatalog(t *testing.T) {
 		t.Fatal("未设置站点图时应返回图片")
 	}
 	qbOnly := page("source=qb_only", 1).Items[0]
+	if qbOnly.ThumbnailURL != "" {
+		t.Fatal("单视频任务不应另行请求截图")
+	}
+	if getCatalogCover(t, h, qbOnly.CoverURL+"&image_only=true").Code != 404 {
+		t.Fatal("无有效图片时纯图片请求不得回退到截图")
+	}
 	if qbOnly.QBHash != only.hash || qbOnly.QBFile != only.name+"/movie.mp4" || qbOnly.LibraryID != "" {
 		t.Fatal("库外的 qB 视频未正确合并")
 	}
@@ -122,6 +132,10 @@ func TestLocalQBVideoCatalog(t *testing.T) {
 		t.Fatal("同名视频不应误关联到其他目录的任务")
 	}
 	target := page("source=site&sort=name-asc&limit=1&offset=1", 2).Items[0]
+	other := page("source=site&q=clip+2", 1).Items[0]
+	if target.ThumbnailURL == "" || other.ThumbnailURL == "" || target.ThumbnailURL == other.ThumbnailURL {
+		t.Fatal("分页或搜索后仍应返回各文件独立的截图")
+	}
 	requestJSON(t, h, "GET", "/api/playback/qb/"+target.QBHash+"?file="+url.QueryEscape(target.QBFile), nil, 200, &play)
 	if play.Source != core.PlaybackSourceTorrent || play.CurrentPath != target.Path {
 		t.Fatal("点击剧集中的文件应打开精确路径")

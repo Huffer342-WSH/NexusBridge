@@ -117,6 +117,7 @@ export const api = {
       method: 'POST',
       body: JSON.stringify(attendance),
     }),
+  /** 封面及可选的文件截图地址由服务端按完整任务清单提供。 */
   videos: (query: VideoPageQuery, refresh = false, signal?: AbortSignal) => {
     const params = new URLSearchParams({
       offset: String(query.offset),

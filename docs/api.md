@@ -35,13 +35,13 @@ pnpm --dir webui dlx openapi-typescript ../docs/api/openapi.yaml -o src/generate
 
 ### 全部视频
 
-- `GET /api/videos` 合并媒体库扫描缓存和已下载的 qB 视频，以文件为单位返回 `items/total/offset/limit`。支持 `source`、`q`、`sort`、`offset`、`limit` 和 `refresh`。qB 不可用时，缓存中的本机视频仍可浏览，响应包含 `warning`。来源与去重规则见[媒体筛选](modules/media-filtering.md#全部视频)。
+- `GET /api/videos` 合并媒体库扫描缓存和已下载的 qB 视频，以文件为单位返回 `items/total/offset/limit`。支持 `source`、`q`、`sort`、`offset`、`limit` 和 `refresh`。qB 不可用时，缓存中的本机视频仍可浏览，响应包含 `warning`。可选的 `thumbnail_url` 用于在封面旁展示当前文件的截图。来源与去重规则见[媒体筛选](modules/media-filtering.md#全部视频)。
 - `GET /api/qb/torrents/{hash}/cover` 优先读取任务中的本地图片，缺失或损坏时使用视频截图。可选 `file_index` 指定回退视频。
 
 ### 种子目录、下载与封面（详见 [媒体筛选](modules/media-filtering.md)、[站点抓取与解析](modules/site.md)）
 
 - `GET /api/torrents`：分页筛选列表（`offset`/`limit`≤100、站点、关键词、单站点 `category`/`site_checkbox`/`promotion`、`qb_task`/`qb_progress`、`include_pinned`、`include_qb_videos`），所有条件在分页前执行。`include_pinned=false` 取消置顶优先，保留全部匹配记录。
-- `GET /api/torrents/{site_id}/{torrent_id}/cover` 优先返回站点缓存或新获取的封面，失败时回退到同一任务的本地图片或视频截图。详见[封面持久缓存](modules/site.md#封面持久缓存)。
+- `GET /api/torrents/{site_id}/{torrent_id}/cover` 优先返回站点缓存或新获取的封面，失败时回退到同一任务的本地图片或视频截图。站点和 qB 封面接口均支持 `image_only=true` 禁止回退到视频截图。详见[封面持久缓存](modules/site.md#封面持久缓存)。
 - `POST /api/torrents/{site_id}/{torrent_id}/download/preview`、`POST /api/torrents/{site_id}/{torrent_id}/download`：种子文件预览与按文件清单选择下载（停止态添加、优先级回读校验后再启动，已有同 hash 返回 `exists`）。
 - `GET /api/torrents/{site_id}/{torrent_id}/qb-status`、`POST /api/torrents/{site_id}/{torrent_id}/qb-control`：单种子 qB 实时状态查询与启停控制。
 

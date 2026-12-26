@@ -20,6 +20,7 @@ type qbVideoCache struct {
 
 type qbVideoEntry struct {
 	videos                      []qbittorrent.TorrentContent
+	hasPicture                  bool
 	savePath, contentPath, name string
 	completed, addedOn          int64
 	progress                    float64
@@ -72,8 +73,13 @@ func (c *qbVideoCache) videoFiles(ctx context.Context, client *qbittorrent.Clien
 					entry := qbVideoEntry{savePath: task.SavePath, contentPath: task.ContentPath, name: task.Name,
 						completed: task.Completed, addedOn: task.AddedOn, progress: task.Progress, checked: time.Now()}
 					for _, file := range files {
-						if kind, _, _ := playbackMediaType(file.Name); kind == PlaybackMediaVideo {
+						switch kind, _, _ := playbackMediaType(file.Name); kind {
+						case PlaybackMediaVideo:
 							entry.videos = append(entry.videos, file)
+						case PlaybackMediaImage:
+							if file.Progress >= 1 && file.Size > 0 && file.Size <= maxCoverSourceBytes {
+								entry.hasPicture = true
+							}
 						}
 					}
 					out <- result{task.Hash, entry}

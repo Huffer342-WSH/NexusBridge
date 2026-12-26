@@ -34,6 +34,7 @@ type Video struct {
 	ModifiedAt   time.Time        `json:"modified_at"`
 	Source       string           `json:"source"`
 	CoverURL     string           `json:"cover_url"`
+	ThumbnailURL string           `json:"thumbnail_url,omitempty"`
 	LibraryID    string           `json:"library_id,omitempty"`
 	LibraryName  string           `json:"library_name,omitempty"`
 	LibraryKind  MediaLibraryKind `json:"library_kind,omitempty"`
@@ -197,7 +198,7 @@ func (a *App) mergeQBVideos(ctx context.Context, byPath map[string]Video, refres
 				continue
 			}
 			key := normalizedFilesystemPath(resolved)
-			if file.Progress < 1 || file.Size <= 0 || info.Size() != file.Size {
+			if file.Progress < 1 || file.Size <= 0 || info.Size() != file.Size || !fileReadable(resolved) {
 				incomplete[key] = true
 				continue
 			}
@@ -208,6 +209,7 @@ func (a *App) mergeQBVideos(ctx context.Context, byPath map[string]Video, refres
 			v.Path, v.Name, v.Size, v.ModifiedAt = resolved, filepath.Base(resolved), info.Size(), info.ModTime()
 			v.QBHash, v.QBName, v.QBFile = task.Hash, task.Name, file.Name
 			v.Source, v.CoverURL = "qb_only", qbCoverURL(task.Hash, file.Index)
+			v.ThumbnailURL = fmt.Sprintf("/api/playback/qb/%s/media/%d/thumbnail", task.Hash, file.Index)
 			if sites == nil {
 				v.Source = "unknown"
 			} else if site.SiteID != "" {
@@ -219,8 +221,26 @@ func (a *App) mergeQBVideos(ctx context.Context, byPath map[string]Video, refres
 			byPath[key] = v
 		}
 	}
+	// 按最终归属计数，搜索和分页不能把多视频任务变成单视频任务。
+	counts := make(map[string]int)
+	for _, v := range byPath {
+		if v.QBHash != "" {
+			counts[v.QBHash]++
+		}
+	}
 	for key, v := range byPath {
 		if v.QBHash != "" {
+			switch {
+			case counts[v.QBHash] == 1:
+				v.ThumbnailURL = ""
+			case sites[v.QBHash].HasCover:
+				v.CoverURL += "?image_only=true"
+			case files[v.QBHash].hasPicture:
+				v.CoverURL = "/api/qb/torrents/" + v.QBHash + "/cover?image_only=true"
+			default:
+				v.CoverURL, v.ThumbnailURL = v.ThumbnailURL, ""
+			}
+			byPath[key] = v
 			continue
 		}
 		if incomplete[key] {

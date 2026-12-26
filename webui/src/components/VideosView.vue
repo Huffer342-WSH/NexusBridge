@@ -203,10 +203,17 @@ onBeforeUnmount(() => {
           >
             <div class="media-poster">
               <MediaCover
-                :key="video.cover_url + coverRevision"
+                :key="'cover:' + video.cover_url + coverRevision"
                 :src="video.cover_url"
                 :alt="video.name"
                 label="暂无封面"
+              />
+              <MediaCover
+                v-if="video.thumbnail_url"
+                :key="'frame:' + video.thumbnail_url + coverRevision"
+                :src="video.thumbnail_url"
+                :alt="video.name + ' 截图'"
+                label="暂无截图"
               />
               <NIcon class="video-play" :component="Play" size="18" />
             </div>
@@ -328,9 +335,24 @@ onBeforeUnmount(() => {
   outline-offset: -2px;
 }
 .media-poster {
+  grid-template-columns: minmax(0, 1fr);
+  grid-template-rows: minmax(0, 1fr);
   aspect-ratio: 16/9;
   border: none;
   border-radius: 0;
+}
+.media-poster:has(> img + img) {
+  grid-template-columns: minmax(0, 35fr) minmax(0, 65fr);
+}
+/* 任一图片失败时让可用图片占满，两张都失败时只保留一个占位。 */
+.media-poster:has(> img) > :deep(.media-poster-placeholder),
+.media-poster > :deep(.media-poster-placeholder + .media-poster-placeholder) {
+  display: none;
+}
+@media (hover: hover) and (pointer: fine) {
+  .video-open:hover .media-poster:has(> img + img) {
+    grid-template-columns: minmax(0, 0fr) minmax(0, 1fr);
+  }
 }
 .video-play {
   position: absolute;

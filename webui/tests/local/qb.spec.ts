@@ -172,6 +172,24 @@ test('在实际后端保存手动代理后同一张封面立即恢复', async ({
   await expect.poll(() => image.evaluate((node: HTMLImageElement) => node.naturalWidth)).toBe(8);
 });
 
+test('全部视频仅对多视频任务并排显示封面和截图，悬停放大截图', async ({ page }) => {
+  await page.goto('/videos');
+  const single = page.getByRole('link', { name: '播放 sample video.mp4', exact: true });
+  await expect(single.locator('img')).toHaveCount(1);
+  const episode = page.getByRole('link', { name: '播放 episode 1.mp4', exact: true });
+  const images = episode.locator('img');
+  await expect(images).toHaveCount(2);
+  await expect
+    .poll(() => images.evaluateAll((els: HTMLImageElement[]) => els.every((img) => img.naturalWidth > 0)))
+    .toBe(true);
+  const frameRatio = () => images.last().evaluate((img) => img.clientWidth / img.parentElement!.clientWidth);
+  await expect.poll(frameRatio).toBeCloseTo(0.65, 2);
+  await episode.hover();
+  await expect.poll(frameRatio).toBe(1);
+  await single.hover();
+  await expect.poll(frameRatio).toBeCloseTo(0.65, 2);
+});
+
 test('站点、全部视频和媒体库独立导航，库外 qB 视频可按文件播放', async ({ page, context }) => {
   const requests: string[] = [];
   page.on('request', (request) => {
@@ -185,7 +203,7 @@ test('站点、全部视频和媒体库独立导航，库外 qB 视频可按文�
   expect(requests.some((url) => new URL(url).searchParams.has('include_qb_videos'))).toBeFalsy();
   await page.getByRole('link', { name: '全部视频', exact: true }).click();
   await expect(page).toHaveURL(/\/videos$/);
-  await expect(page.locator('.video-card')).toHaveCount(3);
+  await expect(page.locator('.video-card')).toHaveCount(5);
   const qb = page.getByRole('link', { name: '播放 sample video.mp4', exact: true });
   await expect(qb).toBeVisible();
   const href = await qb.getAttribute('href');

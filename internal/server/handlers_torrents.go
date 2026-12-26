@@ -189,7 +189,7 @@ func mediaFilterQueryValues(r *http.Request, name string) ([]string, error) {
 
 // handleTorrentCover 获取站点封面，站点资源不可用时回退到已下载内容。
 func (s *Server) handleTorrentCover(w http.ResponseWriter, r *http.Request) {
-	cover, err := s.torrents.FetchTorrentCover(r.Context(), chi.URLParam(r, "site_id"), chi.URLParam(r, "torrent_id"))
+	cover, err := s.torrents.FetchTorrentCover(r.Context(), chi.URLParam(r, "site_id"), chi.URLParam(r, "torrent_id"), r.URL.Query().Get("image_only") == "true")
 	serveCover(w, r, cover, err)
 }
 
@@ -205,7 +205,7 @@ func (s *Server) handleQBCover(w http.ResponseWriter, r *http.Request) {
 		}
 		index = &value
 	}
-	cover, err := s.torrents.FetchQBCover(r.Context(), chi.URLParam(r, "hash"), index)
+	cover, err := s.torrents.FetchQBCover(r.Context(), chi.URLParam(r, "hash"), index, r.URL.Query().Get("image_only") == "true")
 	if errors.Is(err, core.ErrInvalidQBTorrentHash) {
 		writeError(w, http.StatusBadRequest, err)
 		return

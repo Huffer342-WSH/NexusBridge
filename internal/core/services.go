@@ -21,8 +21,8 @@ type TorrentService interface {
 	ControlTorrentQB(ctx context.Context, siteID, torrentID, action string) (QBTorrentStatus, error)
 	DeleteQBTorrent(ctx context.Context, hash string, deleteFiles bool) error
 	ManageQBTorrent(ctx context.Context, hash string, request QBManagementRequest) error
-	FetchTorrentCover(ctx context.Context, siteID, torrentID string) (CoverImage, error)
-	FetchQBCover(ctx context.Context, hash string, fileIndex *int) (CoverImage, error)
+	FetchTorrentCover(ctx context.Context, siteID, torrentID string, imageOnly bool) (CoverImage, error)
+	FetchQBCover(ctx context.Context, hash string, fileIndex *int, imageOnly bool) (CoverImage, error)
 }
 
 // PlaybackService 提供同机 qB 下载文件的媒体清单和只读源文件访问。

@@ -1264,6 +1264,10 @@ paths:
       tags: [qbittorrent]
       summary: 读取同一 qB 任务内的图片，缺失时回退到本地视频截图
       parameters:
+        - name: image_only
+          in: query
+          description: 为 true 时仅使用图片，不回退到视频截图，无可用图时返回 404。
+          schema: { type: boolean, default: false }
         - name: file_index
           in: query
           description: 指定回退视频的原始索引。省略时按文件大小降序选择视频。
@@ -1408,6 +1412,11 @@ paths:
     get:
       tags: [torrents]
       summary: 优先读取有效站点封面，缺失或失败时按准确哈希回退到任务图片或视频截图
+      parameters:
+        - name: image_only
+          in: query
+          description: 为 true 时仅使用图片，不回退到视频截图，无可用图时返回 404。
+          schema: { type: boolean, default: false }
       responses:
         "200":
           description: WebP、JPEG、PNG 等封面图片
@@ -2105,6 +2114,7 @@ components:
         modified_at: { type: string, format: date-time }
         source: { type: string, enum: [site, qb_only, local, unknown] }
         cover_url: { type: string, description: 站点封面、qB 任务封面或本机视频缩略图的同源地址 }
+        thumbnail_url: { type: string, description: 多视频任务具备独立封面候选时返回的文件截图地址，与 cover_url 组合展示 }
         library_id: { type: string }
         library_name: { type: string }
         library_kind: { type: string, enum: [collection, series] }

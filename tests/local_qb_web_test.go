@@ -29,6 +29,10 @@ func TestLocalQBWebUI(t *testing.T) {
 		"sample video.mp4": video, "cover.png": catalogImage(t, 40),
 	})
 	independent.startSeed(t, client)
+	collection := makeMediaPack(t, client, "Browser collection", map[string][]byte{
+		"episode 1.mp4": video, "episode 2.mp4": video, "cover.png": catalogImage(t, 36),
+	})
+	collection.startSeed(t, client)
 	// 首次加载经过不可用的系统代理。稍后由浏览器保存可返回合成图片的手动代理。
 	offline := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.WriteHeader(http.StatusBadGateway)
@@ -123,6 +127,10 @@ func TestLocalQBWebUI(t *testing.T) {
 	pack.checkDisk(t, client, "video/main.mp4", "video/caption.srt")
 	if pack.filesAt(t, client)["intro.mp4"].Progress != 0 {
 		t.Fatal("未选择的独立视频被下载")
+	}
+	page, err := app.ListVideos(t.Context(), core.VideoQuery{Source: "site", Refresh: true})
+	if err != nil || len(page.Items) != 1 || page.Items[0].ThumbnailURL != "" || page.Items[0].CoverURL != "/api/torrents/test-site/1/cover" {
+		t.Fatalf("多文件任务只完成一个视频时应仅显示站点封面：%+v %v", page, err)
 	}
 }
 

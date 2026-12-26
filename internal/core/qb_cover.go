@@ -23,7 +23,7 @@ func qbCoverURL(hash string, index int) string {
 }
 
 // FetchQBCover 只选用同一任务中已经下载完整且实际可读的文件。
-func (a *App) FetchQBCover(ctx context.Context, hash string, fileIndex *int) (CoverImage, error) {
+func (a *App) FetchQBCover(ctx context.Context, hash string, fileIndex *int, imageOnly bool) (CoverImage, error) {
 	hash, err := normalizeQBTorrentHash(hash)
 	if err != nil {
 		return CoverImage{}, err
@@ -69,6 +69,10 @@ func (a *App) FetchQBCover(ctx context.Context, hash string, fileIndex *int) (Co
 		}
 	}
 
+	// 组合预览的截图由文件缩略图接口提供，避免把同一帧再当成封面。
+	if imageOnly {
+		return CoverImage{}, ErrPlaybackNotFound
+	}
 	sort.SliceStable(videos, func(i, j int) bool { return videos[i].Size > videos[j].Size })
 	for _, f := range videos {
 		if err := ctx.Err(); err != nil {
