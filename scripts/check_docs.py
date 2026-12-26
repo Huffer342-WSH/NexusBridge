@@ -23,17 +23,14 @@ GENERATED_OR_RUNTIME_PREFIXES = (
 
 
 def collect_docs():
-    files = []
-    for base in (ROOT / "AGENTS.md", ROOT / "README.md", ROOT / "docker" / "README.md"):
-        if base.is_file():
-            files.append(base)
-    for folder in (ROOT / "docs", ROOT / ".agents"):
-        if not folder.exists():
-            continue
+    # 本机任务笔记保留历史路径，只检查随仓库维护的协作说明和技能。
+    entries = ("AGENTS.md", "README.md", "docker/README.md", ".agents/tasks/README.md")
+    files = [ROOT / name for name in entries if (ROOT / name).is_file()]
+    for folder in (ROOT / "docs", ROOT / ".agents/skills"):
         for p in sorted(folder.rglob("*.md")):
             if p.name in IGNORED_FILES:
                 continue
-            if any(part in IGNORED_PARTS for part in p.parts):
+            if any(part in IGNORED_PARTS for part in p.relative_to(ROOT).parts):
                 continue
             files.append(p)
     return files

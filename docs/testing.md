@@ -22,6 +22,8 @@ Go 应用场景测试位于 `tests/`，前端与端到端测试位于 `webui/tes
 python scripts/test.py all
 ```
 
+文档一致性检查单独运行 `python scripts/check_docs.py`。它核对 HTTP 路由、OpenAPI、SQLite 表与版本、前端路由、代码路径和 Markdown 链接。`.agents/` 下只检查任务说明和技能文档，跳过本机任务记录。修改扫描范围后可运行 `python -B -m unittest discover -s tests -p test_check_docs.py` 验证边界。
+
 开发机需要 Python 3.10+、Go 1.26.1+、Node.js 22.12+ 和 WebUI 锁文件对应的 pnpm 依赖。首次使用先准备 Go 模块和前端依赖。入口复用现有依赖，关闭测试期间的 Go 模块网络下载。Windows 可直接从 Git Bash 或 PowerShell 运行，无需 WSL、Docker 或 SSH。若 Go 不在 PATH，可在已忽略的 `tests/config.local.json` 中设置 `go` 字段，值为 `go` 可执行文件的绝对路径。
 
 | 参数 | 运行范围 |
