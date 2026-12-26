@@ -25,19 +25,20 @@ const (
 
 // PlaybackMedia 表示播放上下文中的一个浏览器媒体文件。
 type PlaybackMedia struct {
-	Priority     int                `json:"priority"`
-	Index        int                `json:"index"`
-	Name         string             `json:"name"`
-	MediaType    PlaybackMediaType  `json:"media_type"`
-	MIMEType     string             `json:"mime_type"`
-	Size         int64              `json:"size"`
-	Progress     float64            `json:"progress"`
-	Selected     bool               `json:"selected"`
-	Complete     bool               `json:"complete"`
-	Available    bool               `json:"available"`
-	StreamURL    string             `json:"stream_url"`
-	ThumbnailURL string             `json:"thumbnail_url,omitempty"`
-	Subtitles    []PlaybackSubtitle `json:"subtitles,omitempty"`
+	Priority         int                `json:"priority"`
+	Index            int                `json:"index"`
+	Name             string             `json:"name"`
+	MediaType        PlaybackMediaType  `json:"media_type"`
+	MIMEType         string             `json:"mime_type"`
+	Size             int64              `json:"size"`
+	Progress         float64            `json:"progress"`
+	Selected         bool               `json:"selected"`
+	Complete         bool               `json:"complete"`
+	Available        bool               `json:"available"`
+	StreamURL        string             `json:"stream_url"`
+	ThumbnailURL     string             `json:"thumbnail_url,omitempty"`
+	CompatAudioCodec string             `json:"compat_audio_codec,omitempty"`
+	Subtitles        []PlaybackSubtitle `json:"subtitles,omitempty"`
 }
 
 // PlaybackSubtitle 表示可由浏览器加载的 MKV 内嵌文本字幕轨。

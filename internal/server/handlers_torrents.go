@@ -316,7 +316,7 @@ func (s *Server) handleTorrentMedia(w http.ResponseWriter, r *http.Request) {
 		writePlaybackError(w, err)
 		return
 	}
-	servePlaybackSource(w, r, source)
+	s.servePlaybackSource(w, r, source)
 }
 
 // handleQBMedia 按 qB hash 和文件索引传输源媒体。
@@ -330,7 +330,7 @@ func (s *Server) handleQBMedia(w http.ResponseWriter, r *http.Request) {
 		writePlaybackError(w, err)
 		return
 	}
-	servePlaybackSource(w, r, source)
+	s.servePlaybackSource(w, r, source)
 }
 
 // handleFileMedia 传输文件管理器选择的本机源媒体。
@@ -344,7 +344,7 @@ func (s *Server) handleFileMedia(w http.ResponseWriter, r *http.Request) {
 		writePlaybackError(w, err)
 		return
 	}
-	servePlaybackSource(w, r, source)
+	s.servePlaybackSource(w, r, source)
 }
 
 // handleTorrentVideoThumbnail 按需返回数据库种子视频的 JPEG 缩略图。
@@ -548,8 +548,25 @@ func (s *Server) handlePlaybackExternalSubtitle(w http.ResponseWriter, r *http.R
 }
 
 // servePlaybackSource 使用统一响应头和 Range 语义传输已经打开的媒体源。
-func servePlaybackSource(w http.ResponseWriter, r *http.Request, source core.PlaybackSource) {
+func (s *Server) servePlaybackSource(w http.ResponseWriter, r *http.Request, source core.PlaybackSource) {
 	defer source.File.Close()
+	if r.Method == http.MethodGet && r.URL.Query().Has("audio_ms") {
+		start, err := strconv.ParseInt(r.URL.Query().Get("audio_ms"), 10, 64)
+		if err != nil || start < 0 {
+			writeError(w, 400, errors.New("音频起点无效"))
+			return
+		}
+		data, err := s.playback.PlaybackAudio(r.Context(), source, start)
+		if err != nil {
+			writePlaybackError(w, err)
+			return
+		}
+		w.Header().Set("Content-Type", "audio/wav")
+		w.Header().Set("Cache-Control", "private, no-store")
+		w.Header().Set("X-Content-Type-Options", "nosniff")
+		_, _ = w.Write(data)
+		return
+	}
 	w.Header().Set("Content-Type", source.ContentType)
 	w.Header().Set("Content-Disposition", mime.FormatMediaType("inline", map[string]string{"filename": source.Name}))
 	w.Header().Set("Cache-Control", "private, no-cache")

@@ -882,15 +882,19 @@ paths:
     get:
       tags: [torrents, qbittorrent]
       summary: 按 qB 文件索引传输同机源媒体文件
+      parameters:
+        - $ref: "#/components/parameters/AudioMS"
       responses:
         "200":
-          description: 完整文件或 Range 响应
+          description: 源文件或兼容音频片段
           headers:
             Accept-Ranges:
               schema:
                 type: string
                 example: bytes
           content:
+            audio/wav:
+              schema: {type: string, format: binary}
             application/octet-stream:
               schema:
                 type: string
@@ -902,6 +906,8 @@ paths:
               schema:
                 type: string
                 format: binary
+        "400":
+          $ref: "#/components/responses/Error"
         "404":
           $ref: "#/components/responses/Error"
         "409":
@@ -936,16 +942,22 @@ paths:
     get:
       tags: [qbittorrent]
       summary: 按 qB hash 和文件索引传输源媒体
+      parameters:
+        - $ref: "#/components/parameters/AudioMS"
       responses:
         "200":
-          description: 完整文件或 Range 响应
+          description: 源文件或兼容音频片段
           content:
+            audio/wav:
+              schema: {type: string, format: binary}
             application/octet-stream:
               schema:
                 type: string
                 format: binary
         "206":
           description: 字节范围响应
+        "400":
+          $ref: "#/components/responses/Error"
         "404":
           $ref: "#/components/responses/Error"
         "409":
@@ -1045,10 +1057,13 @@ paths:
           required: true
           schema:
             type: string
+        - $ref: "#/components/parameters/AudioMS"
       responses:
         "200":
-          description: 完整文件或 Range 响应
+          description: 源文件或兼容音频片段
           content:
+            audio/wav:
+              schema: {type: string, format: binary}
             application/octet-stream:
               schema:
                 type: string
@@ -1056,6 +1071,8 @@ paths:
         "206":
           description: 字节范围响应
         "400":
+          $ref: "#/components/responses/Error"
+        "503":
           $ref: "#/components/responses/Error"
         "404":
           $ref: "#/components/responses/Error"
@@ -1927,6 +1944,14 @@ paths:
           $ref: "#/components/responses/Error"
 components:
   parameters:
+    AudioMS:
+      name: audio_ms
+      in: query
+      description: 提取从指定毫秒起最多 12 秒的 MKV 兼容音频，忽略 Range。
+      schema:
+        type: integer
+        format: int64
+        minimum: 0
     SiteID:
       name: site_id
       in: path
@@ -2259,6 +2284,10 @@ components:
         media_type:
           type: string
           enum: [video, audio, image]
+        compat_audio_codec:
+          type: string
+          enum: [ac3, eac3, dts, truehd]
+          description: 当前 MKV 可请求兼容音频的默认音轨编码
         mime_type:
           type: string
         size:

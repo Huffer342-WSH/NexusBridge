@@ -24,18 +24,38 @@ var playbackTextSubtitleCodecs = map[string]struct{}{
 	"webvtt":        {},
 }
 
-// discoverMKVSubtitles 读取 MKV 头部并返回可导出为 WebVTT 的内嵌文本字幕轨。
+// discoverMKVSubtitles 供仅需文本轨的字幕提取和预热流程使用。
 func discoverMKVSubtitles(ctx context.Context, filePath string, streamURL func(uint64) string) []PlaybackSubtitle {
+	media, _ := inspectMKV(ctx, filePath, streamURL)
+	return media.Subtitles
+}
+
+// inspectMKV 一次读取当前文件的文本轨和默认音轨，音频序号仅供服务端映射。
+func inspectMKV(ctx context.Context, filePath string, streamURL func(uint64) string) (PlaybackMedia, int) {
+	var media PlaybackMedia
 	if !strings.EqualFold(filepath.Ext(filePath), ".mkv") {
-		return nil
+		return media, -1
 	}
 	container, err := matroska.OpenMeta(ctx, filePath)
 	if err != nil {
-		return nil
+		return media, -1
 	}
-	result := make([]PlaybackSubtitle, 0)
+	audio, selected := 0, -1
+	defaultFound := false
 	for _, track := range container.Tracks {
-		if track.Type != matroska.SubtitleTrack || !isPlaybackTextSubtitleCodec(track.Codec) {
+		if track.Type == matroska.AudioTrack {
+			if selected < 0 || (track.IsDefault && !defaultFound) {
+				selected, defaultFound = audio, track.IsDefault
+				media.CompatAudioCodec = ""
+				switch track.Codec {
+				case "eac3", "ac3", "dts", "truehd":
+					media.CompatAudioCodec = track.Codec
+				}
+			}
+			audio++
+			continue
+		}
+		if streamURL == nil || track.Type != matroska.SubtitleTrack || !isPlaybackTextSubtitleCodec(track.Codec) {
 			continue
 		}
 		language := strings.TrimSpace(track.ResolvedLanguage())
@@ -44,15 +64,15 @@ func discoverMKVSubtitles(ctx context.Context, filePath string, streamURL func(u
 			label = language
 		}
 		if label == "" {
-			label = fmt.Sprintf("字幕 %d", len(result)+1)
+			label = fmt.Sprintf("字幕 %d", len(media.Subtitles)+1)
 		}
-		result = append(result, PlaybackSubtitle{
+		media.Subtitles = append(media.Subtitles, PlaybackSubtitle{
 			TrackID: track.ID, Label: label, Language: language, Codec: track.Codec,
 			Default: track.IsDefault, Forced: track.IsForced, StreamURL: streamURL(track.ID),
 			RichURL: richSubtitleURL(track.Codec, streamURL(track.ID)),
 		})
 	}
-	return result
+	return media, selected
 }
 
 // extractMKVSubtitle 确保指定 MKV 内嵌文本字幕轨存在持久化产物并返回内容。

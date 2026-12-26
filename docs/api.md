@@ -51,7 +51,7 @@ pnpm --dir webui dlx openapi-typescript ../docs/api/openapi.yaml -o src/generate
 - `GET|PUT /api/settings/media-libraries`：全局 MKV 字幕周期扫描间隔（`interval_minutes`，0–1440，默认 360）。
 - `GET|POST /api/series`、`GET|PUT|DELETE /api/series/{series_id}`、`POST /api/series/{series_id}/scan`、`POST /api/series/{series_id}/selection`、`GET /api/series/{series_id}/playback`：叶子剧集兼容接口与选集持久化。
 - `GET /api/torrents/{site_id}/{torrent_id}/playback`、`GET /api/playback/qb/{hash}`、`GET /api/playback/file`、`GET /api/playback/torrents`：统一播放上下文与其他可播放种子。
-- `GET|HEAD /api/torrents/{site_id}/{torrent_id}/media/{file_index}`、`GET|HEAD /api/playback/qb/{hash}/media/{file_index}`、`GET|HEAD /api/playback/file/media`：同机源文件字节流（Range/HEAD，不转码）。
+- `GET|HEAD /api/torrents/{site_id}/{torrent_id}/media/{file_index}`、`GET|HEAD /api/playback/qb/{hash}/media/{file_index}`、`GET|HEAD /api/playback/file/media`：同机源文件字节流（Range/HEAD）。GET 可追加 `audio_ms` 请求 [MKV 兼容音频](modules/playback.md)，返回 `audio/wav`。
 - `GET /api/torrents/{site_id}/{torrent_id}/media/{file_index}/thumbnail`、`GET /api/playback/qb/{hash}/media/{file_index}/thumbnail`、`GET /api/playback/file/thumbnail`：按需视频 JPEG 缩略图。
 - `GET /api/torrents/{site_id}/{torrent_id}/media/{file_index}/subtitles/{track_id}`、`GET /api/playback/qb/{hash}/media/{file_index}/subtitles/{track_id}`、`GET /api/playback/file/subtitles/{track_id}`：MKV 内嵌文本字幕（默认 VTT，ASS/SSA 可选 `format=ass`）。
 - `GET|PUT|DELETE /api/playback/external-subtitle`：普通视频手动外挂字幕路径关联与产物读取。

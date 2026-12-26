@@ -108,9 +108,10 @@ func (a *App) GetFilePlayback(ctx context.Context, filePath string) (PlaybackCon
 	if mediaType == PlaybackMediaVideo && fileReadable(resolved) {
 		files[0].ThumbnailURL = localVideoThumbnailURL(resolved)
 	}
-	files[0].Subtitles = discoverMKVSubtitles(ctx, resolved, func(trackID uint64) string {
+	tracks, _ := inspectMKV(ctx, resolved, func(trackID uint64) string {
 		return fmt.Sprintf("/api/playback/file/subtitles/%d?path=%s", trackID, url.QueryEscape(resolved))
 	})
+	files[0].Subtitles, files[0].CompatAudioCodec = tracks.Subtitles, tracks.CompatAudioCodec
 	result := PlaybackContext{
 		Source: PlaybackSourceFile, Title: filepath.Base(resolved), CurrentPath: resolved,
 		CurrentDirectory: filepath.Dir(resolved),
@@ -356,9 +357,10 @@ func (a *App) buildQBPlaybackContext(
 					continue
 				}
 				subtitleBase := fmt.Sprintf("%s/%d/subtitles", streamBase, *currentIndex)
-				result.Files[i].Subtitles = discoverMKVSubtitles(ctx, resolved, func(trackID uint64) string {
+				tracks, _ := inspectMKV(ctx, resolved, func(trackID uint64) string {
 					return fmt.Sprintf("%s/%d", subtitleBase, trackID)
 				})
+				result.Files[i].Subtitles, result.Files[i].CompatAudioCodec = tracks.Subtitles, tracks.CompatAudioCodec
 				break
 			}
 		}

@@ -1,6 +1,6 @@
 # 媒体播放与缩略图
 
-播放页统一处理数据库种子、qB 任务、本机文件和本地剧集。NexusBridge 仅读取同机源文件并通过 `http.ServeContent`（Range / HEAD / 条件请求）传给浏览器，不转码、不解码、不调整 qB 下载优先级。
+播放页统一处理数据库种子、qB 任务、本机文件和本地剧集。NexusBridge 仅读取同机源文件并通过 `http.ServeContent`（Range / HEAD / 条件请求）传给浏览器，视频保持原画，不调整 qB 下载优先级。
 
 ## 入口与归属识别
 
@@ -26,6 +26,12 @@
 - 播放器懒加载并由 `webui/src/config/mediaPlayer.ts` 选择：视频默认 `artplayer`（可选 `native`）、音频默认 `vidstack`（可选 `native`）、图片固定原生查看器。
 - MKV 内嵌文本字幕与手动外挂字幕详见 [视频字幕](subtitles.md)；本地剧集选集与集数识别详见 [媒体库与本地剧集](media-library.md)。
 
+## MKV 兼容音频
+
+- 当前 MKV 默认音轨（无默认标记时取第一轨）为 E-AC-3、AC-3、DTS 或 TrueHD 时，清单提供 `compat_audio_codec`。浏览器缺少对应解码能力时，播放器用 Web Audio 按视频时间调度立体声。视频仍需浏览器支持其编码。
+- 原媒体 GET 加 `audio_ms` 复用相同的文件校验，服务端自行确定音轨。FFmpeg 使用缩略图配置的路径，按需输出最多 12 秒的 48 kHz PCM WAV，不写磁盘，不接受客户端指定轨道。并发限制为两路。
+- 兼容音频约需额外 1.54 Mbps 带宽，倍速调度会改变音调。自动播放受浏览器限制时需要用户点击。
+
 ## 源文件安全边界
 
 - 源文件流接口：`/api/torrents/{site_id}/{torrent_id}/media/{file_index}`、`/api/playback/qb/{hash}/media/{file_index}`、`/api/playback/file/media?path=...`（均支持 `GET`/`HEAD`）。
@@ -49,6 +55,7 @@
 | 职责 | 代码 |
 | --- | --- |
 | 播放上下文、归属识别与流边界 | `internal/core/playback.go`、`internal/core/models_playback.go` |
+| MKV 兼容音频 | `internal/core/playback_audio.go`、`webui/src/components/player/compatAudio.ts` |
 | 视频缩略图与 FFmpeg 缓存 | `internal/core/video_thumbnails.go`、`internal/core/videothumbnail/service.go` |
 | 字幕（MKV / 外挂） | `internal/core/playback_subtitles.go`、`playback_external_subtitles.go`、`subtitleartifact/service.go` |
 | HTTP 路由与响应 | `internal/server/server.go`、`internal/server/handlers_torrents.go` |

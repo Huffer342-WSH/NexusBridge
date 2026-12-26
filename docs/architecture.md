@@ -197,7 +197,7 @@ flowchart LR
     ThumbnailFiles --> Browser
 ```
 
-播放入口可来自数据库种子、文件管理器或本地剧集，统一经实时 qB 文件清单匹配并按 hash 补全数据库详情，共享同一播放上下文与字节范围传输（不转码、不调整下载优先级）。视频缩略图仅在请求 `thumbnail_url` 时按需以 FFprobe/FFmpeg 生成 JPEG 缓存；MKV 内嵌文本轨与外挂字幕共用 `subtitles/` 产物缓存并支持 JASSUB/WebVTT 回退。细则见[媒体库与本地剧集](modules/media-library.md)、[媒体播放与缩略图](modules/playback.md)与[视频字幕](modules/subtitles.md)。
+播放入口可来自数据库种子、文件管理器或本地剧集，统一经实时 qB 文件清单匹配并按 hash 补全数据库详情，共享同一播放上下文与字节范围传输（保留原视频、支持独立兼容音频、不调整下载优先级）。视频缩略图仅在请求 `thumbnail_url` 时按需以 FFprobe/FFmpeg 生成 JPEG 缓存；MKV 内嵌文本轨与外挂字幕共用 `subtitles/` 产物缓存并支持 JASSUB/WebVTT 回退。细则见[媒体库与本地剧集](modules/media-library.md)、[媒体播放与缩略图](modules/playback.md)与[视频字幕](modules/subtitles.md)。
 
 ## 5. 代码导航
 
@@ -221,7 +221,7 @@ flowchart LR
 | 业务域 | 主要文件 |
 | --- | --- |
 | 应用组装 | `app.go`、`services.go`、`converters.go`、`helpers.go` |
-| 站点、种子、媒体库、剧集与播放 | `site_catalog.go`、`site_requests.go`、`site_attendance.go`、`site_fetch.go`、`site_schedule.go`、`scheduler.go`、`torrent_*.go`、`media_libraries.go`、`series.go`、`series_episode.go`、`playback.go`、`playback_subtitles.go`、`playback_external_subtitles.go`、`subtitle_automation.go`、`video_thumbnails.go`、`covers.go`、`cover_images.go` |
+| 站点、种子、媒体库、剧集与播放 | `site_catalog.go`、`site_requests.go`、`site_attendance.go`、`site_fetch.go`、`site_schedule.go`、`scheduler.go`、`torrent_*.go`、`media_libraries.go`、`series.go`、`series_episode.go`、`playback.go`、`playback_audio.go`、`playback_subtitles.go`、`playback_external_subtitles.go`、`subtitle_automation.go`、`video_thumbnails.go`、`covers.go`、`cover_images.go` |
 | 下载与 qB | `manual_files.go`、`qb_files.go`、`qb_file_delete.go`、`qb_management.go`、`qb_videos.go`、`qb_cover.go`、`videos.go`、`qb.go`、`qb_catalog.go`、`qb_poll.go`、`qb_sync.go` |
 | 文件与恢复 | `file_manager.go`、`torrent_size_index.go`、`recovery*.go` |
 | 代理设置 | `mihomo.go`、`network.go` |

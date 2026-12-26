@@ -160,6 +160,13 @@ export const api = {
     const query = params.size ? `?${params.toString()}` : '';
     return request<PlaybackContext>(`/api/playback/qb/${encodeURIComponent(hash)}${query}`);
   },
+  playbackAudio: async (source: string, startMs: number, signal: AbortSignal) => {
+    const url = new URL(source, location.href);
+    url.searchParams.set('audio_ms', String(startMs));
+    const response = await fetch(url, { signal });
+    if (!response.ok) throw new Error('无法获取兼容音频，请检查服务端 FFmpeg');
+    return response.arrayBuffer();
+  },
   getFilePlayback: (path: string) => {
     const params = new URLSearchParams({ path });
     return request<PlaybackContext>(`/api/playback/file?${params.toString()}`);

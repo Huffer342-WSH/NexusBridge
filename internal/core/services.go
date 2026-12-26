@@ -27,6 +27,7 @@ type TorrentService interface {
 
 // PlaybackService 提供同机 qB 下载文件的媒体清单和只读源文件访问。
 type PlaybackService interface {
+	PlaybackAudio(ctx context.Context, source PlaybackSource, startMS int64) ([]byte, error)
 	GetTorrentPlayback(ctx context.Context, siteID, torrentID, fileName string) (PlaybackContext, error)
 	GetQBPlayback(ctx context.Context, hash, fileName string) (PlaybackContext, error)
 	GetFilePlayback(ctx context.Context, path string) (PlaybackContext, error)

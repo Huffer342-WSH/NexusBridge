@@ -286,6 +286,7 @@ export type PlaybackMedia = {
   available: boolean;
   stream_url: string;
   thumbnail_url?: string;
+  compat_audio_codec?: 'eac3' | 'ac3' | 'dts' | 'truehd';
   subtitles?: PlaybackSubtitle[];
 };
 
