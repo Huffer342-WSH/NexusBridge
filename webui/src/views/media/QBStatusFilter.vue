@@ -3,116 +3,37 @@ export type QBFilterValue = 'all' | 'absent' | 'present' | 'incomplete' | 'compl
 </script>
 
 <script setup lang="ts">
-import { ChevronDown, RotateCcw } from '@lucide/vue';
-import { computed, ref } from 'vue';
-import { NButton, NCheckbox, NIcon, NPopover } from 'naive-ui';
+import { computed } from 'vue';
+import { NSelect } from 'naive-ui';
 
-const qbFilterValue = defineModel<QBFilterValue>({ required: true });
-const qbFilterOpen = ref(false);
-const qbFilterLabel = computed(() => {
-  switch (qbFilterValue.value) {
-    case 'absent':
-      return '未添加';
-    case 'present':
-      return '已添加';
-    case 'complete':
-      return '已完成';
-    case 'incomplete':
-      return '未完成';
-    default:
-      return '全部';
-  }
+type Task = 'all' | 'absent' | 'present';
+type Progress = 'all' | 'complete' | 'incomplete';
+
+const props = defineProps<{ modelValue?: QBFilterValue; qbTask?: Task; qbProgress?: Progress }>();
+const emit = defineEmits<{
+  'update:modelValue': [value: QBFilterValue];
+  update: [task: Task, progress: Progress];
+}>();
+const options = [
+  { label: 'qB 状态：全部', value: 'all' },
+  { label: '未添加', value: 'absent' },
+  { label: '已添加（全部）', value: 'present' },
+  { label: '已添加 · 已完成', value: 'complete' },
+  { label: '已添加 · 未完成', value: 'incomplete' },
+];
+const value = computed(() => {
+  if (props.modelValue) return props.modelValue;
+  if (props.qbTask !== 'present') return props.qbTask ?? 'all';
+  return props.qbProgress && props.qbProgress !== 'all' ? props.qbProgress : 'present';
 });
-const qbAbsentChecked = computed(() => qbFilterValue.value === 'absent');
-const qbPresentChecked = computed(() => qbFilterValue.value === 'present');
-const qbPresentIndeterminate = computed(
-  () => qbFilterValue.value === 'complete' || qbFilterValue.value === 'incomplete',
-);
-const qbCompleteChecked = computed(() => qbFilterValue.value === 'present' || qbFilterValue.value === 'complete');
-const qbIncompleteChecked = computed(() => qbFilterValue.value === 'present' || qbFilterValue.value === 'incomplete');
 
-/** 切换未添加分类，并保持筛选结果可由后端准确分页。 */
-function toggleQBAbsent() {
-  qbFilterValue.value = qbFilterValue.value === 'absent' ? 'all' : 'absent';
-}
-
-/** 切换已添加分类；半选时补全两个进度子项。 */
-function toggleQBPresent() {
-  qbFilterValue.value = qbFilterValue.value === 'present' ? 'all' : 'present';
-}
-
-/** 切换一个进度叶节点。 */
-function toggleQBProgress(value: 'complete' | 'incomplete') {
-  const current = qbFilterValue.value;
-  const sibling = value === 'complete' ? 'incomplete' : 'complete';
-  if (current === 'present') {
-    qbFilterValue.value = sibling;
-    return;
-  }
-  if (current === value) {
-    qbFilterValue.value = 'all';
-    return;
-  }
-  qbFilterValue.value = current === sibling ? 'present' : value;
+function update(value: QBFilterValue) {
+  emit('update:modelValue', value);
+  if (value === 'complete' || value === 'incomplete') emit('update', 'present', value);
+  else emit('update', value, 'all');
 }
 </script>
 
 <template>
-  <NPopover
-    v-model:show="qbFilterOpen"
-    trigger="click"
-    placement="bottom-start"
-    :show-arrow="false"
-    content-class="qb-filter-popover"
-  >
-    <template #trigger>
-      <NButton secondary class="qb-filter-trigger" :aria-expanded="qbFilterOpen" aria-haspopup="menu">
-        <span class="qb-filter-trigger-label">
-          <span class="qb-filter-badge">qB</span>
-          <span>{{ qbFilterLabel }}</span>
-        </span>
-        <NIcon :component="ChevronDown" class="qb-filter-chevron" />
-      </NButton>
-    </template>
-    <div class="qb-filter-menu" role="menu" aria-label="qB 状态筛选">
-      <NCheckbox :checked="qbAbsentChecked" class="qb-filter-check" @update:checked="toggleQBAbsent">
-        未添加
-      </NCheckbox>
-      <NCheckbox
-        :checked="qbPresentChecked"
-        :indeterminate="qbPresentIndeterminate"
-        class="qb-filter-check"
-        @update:checked="toggleQBPresent"
-      >
-        已添加
-      </NCheckbox>
-      <NCheckbox
-        :checked="qbCompleteChecked"
-        class="qb-filter-check qb-filter-check--grandchild"
-        @update:checked="toggleQBProgress('complete')"
-      >
-        已完成
-      </NCheckbox>
-      <NCheckbox
-        :checked="qbIncompleteChecked"
-        class="qb-filter-check qb-filter-check--grandchild"
-        @update:checked="toggleQBProgress('incomplete')"
-      >
-        未完成
-      </NCheckbox>
-      <div class="qb-filter-footer">
-        <span>未选择时显示全部</span>
-        <NButton
-          text
-          size="tiny"
-          :disabled="qbFilterValue === 'all'"
-          class="qb-filter-reset"
-          @click="qbFilterValue = 'all'"
-        >
-          <template #icon><NIcon :component="RotateCcw" /></template>
-          重置筛选
-        </NButton>
-      </div>
-    </div>
-  </NPopover>
+  <NSelect class="qb-filter" :value="value" :options="options" aria-label="qB 状态筛选" @update:value="update" />
 </template>

@@ -1,8 +1,8 @@
 <!-- 原生图片查看器提供适应画布、缩放、重置和全屏。 -->
 <script setup lang="ts">
-import { Maximize, Minus, RotateCcw, Plus } from '@lucide/vue';
+import { Maximize, Minimize, Minus, Scan, Plus } from '@lucide/vue';
 import { computed, onBeforeUnmount, onMounted, reactive, ref } from 'vue';
-import { NButton, NIcon, NSpace } from 'naive-ui';
+import { NButton, NIcon, NSpace, NTooltip } from 'naive-ui';
 
 defineProps<{
   source: string;
@@ -28,8 +28,10 @@ const pan = reactive({ x: 0, y: 0 });
 const dragging = ref(false);
 let resizeObserver: ResizeObserver | undefined;
 let resizeFrame = 0;
-let dragPointer = -1;
-let dragStart = { x: 0, y: 0, panX: 0, panY: 0 };
+const fullscreen = ref(false);
+const fullscreenLabel = computed(() => (fullscreen.value ? '退出全屏' : '全屏'));
+const pointers = new Map<number, { x: number; y: number }>();
+let pinchDistance = 0;
 
 const canPan = computed(
   () =>
@@ -66,9 +68,19 @@ function fitImage() {
   );
   fitWidth.value = imageElement.naturalWidth * fitScale;
   fitHeight.value = imageElement.naturalHeight * fitScale;
+  clampPan();
+}
+
+function resetZoom() {
   zoomLevel.value = 1;
   pan.x = 0;
   pan.y = 0;
+}
+
+function toggleZoom() {
+  const enlarge = zoomLevel.value === 1;
+  resetZoom();
+  if (enlarge) zoomLevel.value = 2;
 }
 
 function scheduleFit() {
@@ -82,48 +94,72 @@ function zoom(delta: number) {
 }
 
 function handleWheel(event: WheelEvent) {
+  if (!event.deltaY || (!event.ctrlKey && zoomLevel.value <= 1 && !fullscreen.value)) return;
+  event.preventDefault();
   zoom(event.deltaY < 0 ? 0.2 : -0.2);
 }
 
+function distance() {
+  const [a, b] = [...pointers.values()];
+  return a && b ? Math.hypot(a.x - b.x, a.y - b.y) : 0;
+}
+
 function startPan(event: PointerEvent) {
-  if (event.button !== 0 || !canPan.value) return;
-  dragging.value = true;
-  dragPointer = event.pointerId;
-  dragStart = {
-    x: event.clientX,
-    y: event.clientY,
-    panX: pan.x,
-    panY: pan.y,
-  };
+  if (event.button !== 0 || pointers.size >= 2 || (event.pointerType === 'mouse' && !canPan.value)) return;
+  pointers.set(event.pointerId, { x: event.clientX, y: event.clientY });
+  pinchDistance = distance();
+  dragging.value = canPan.value || pointers.size === 2;
   host.value?.setPointerCapture(event.pointerId);
 }
 
 function movePan(event: PointerEvent) {
-  if (!dragging.value || event.pointerId !== dragPointer) return;
-  pan.x = dragStart.panX + event.clientX - dragStart.x;
-  pan.y = dragStart.panY + event.clientY - dragStart.y;
+  const point = pointers.get(event.pointerId);
+  if (!point) return;
+  const dx = event.clientX - point.x;
+  const dy = event.clientY - point.y;
+  point.x = event.clientX;
+  point.y = event.clientY;
+  if (pointers.size === 2) {
+    const next = distance();
+    if (pinchDistance && next) {
+      const ratio = next / pinchDistance;
+      zoomLevel.value = Math.min(8, Math.max(0.25, zoomLevel.value * ratio));
+    }
+    pinchDistance = next;
+  } else if (canPan.value) {
+    pan.x += dx;
+    pan.y += dy;
+  }
   clampPan();
 }
 
 function stopPan(event: PointerEvent) {
-  if (event.pointerId !== dragPointer) return;
-  dragging.value = false;
-  if (host.value?.hasPointerCapture(event.pointerId)) {
-    host.value.releasePointerCapture(event.pointerId);
-  }
-  dragPointer = -1;
+  pointers.delete(event.pointerId);
+  dragging.value = pointers.size > 0 && canPan.value;
 }
 
-function enterFullscreen() {
-  void host.value?.requestFullscreen();
+function syncFullscreen() {
+  fullscreen.value = document.fullscreenElement === host.value;
+  scheduleFit();
+}
+
+async function toggleFullscreen() {
+  try {
+    if (document.fullscreenElement === host.value) await document.exitFullscreen();
+    else await host.value?.requestFullscreen();
+  } catch {
+    emit('error', '浏览器未允许切换全屏。');
+  }
 }
 
 onMounted(() => {
+  document.addEventListener('fullscreenchange', syncFullscreen);
   resizeObserver = new ResizeObserver(scheduleFit);
   if (host.value) resizeObserver.observe(host.value);
 });
 
 onBeforeUnmount(() => {
+  document.removeEventListener('fullscreenchange', syncFullscreen);
   resizeObserver?.disconnect();
   cancelAnimationFrame(resizeFrame);
 });
@@ -134,12 +170,13 @@ onBeforeUnmount(() => {
     ref="host"
     class="image-viewer"
     :class="{ 'is-pannable': canPan, 'is-dragging': dragging }"
-    @wheel.prevent="handleWheel"
+    @wheel="handleWheel"
     @pointerdown="startPan"
     @pointermove="movePan"
     @pointerup="stopPan"
     @pointercancel="stopPan"
-    @dblclick="fitImage"
+    @lostpointercapture="stopPan"
+    @dblclick="toggleZoom"
   >
     <img
       ref="image"
@@ -151,19 +188,31 @@ onBeforeUnmount(() => {
       @error="emit('error', '浏览器无法加载或解码这个图片源文件')"
     />
     <NSpace class="image-viewer-controls" size="small" align="center" @pointerdown.stop @dblclick.stop>
-      <NButton circle secondary aria-label="缩小" @click="zoom(-0.25)">
-        <template #icon><NIcon :component="Minus" /></template>
-      </NButton>
+      <NTooltip :to="fullscreen && host ? host : undefined"
+        ><template #trigger
+          ><NButton quaternary text-color="#ffffff" aria-label="缩小" @click="zoom(-0.25)">
+            <template #icon><NIcon :component="Minus" /></template> </NButton></template
+        >缩小</NTooltip
+      >
       <span class="image-viewer-zoom">{{ Math.round(zoomLevel * 100) }}%</span>
-      <NButton circle secondary aria-label="适应画布" @click="fitImage">
-        <template #icon><NIcon :component="RotateCcw" /></template>
-      </NButton>
-      <NButton circle secondary aria-label="放大" @click="zoom(0.25)">
-        <template #icon><NIcon :component="Plus" /></template>
-      </NButton>
-      <NButton circle secondary aria-label="全屏" @click="enterFullscreen">
-        <template #icon><NIcon :component="Maximize" /></template>
-      </NButton>
+      <NTooltip :to="fullscreen && host ? host : undefined"
+        ><template #trigger
+          ><NButton quaternary text-color="#ffffff" aria-label="适应画布" @click="resetZoom">
+            <template #icon><NIcon :component="Scan" /></template> </NButton></template
+        >适应画布</NTooltip
+      >
+      <NTooltip :to="fullscreen && host ? host : undefined"
+        ><template #trigger
+          ><NButton quaternary text-color="#ffffff" aria-label="放大" @click="zoom(0.25)">
+            <template #icon><NIcon :component="Plus" /></template> </NButton></template
+        >放大</NTooltip
+      >
+      <NTooltip :to="fullscreen && host ? host : undefined"
+        ><template #trigger
+          ><NButton quaternary text-color="#ffffff" :aria-label="fullscreenLabel" @click="toggleFullscreen">
+            <template #icon><NIcon :component="fullscreen ? Minimize : Maximize" /></template> </NButton></template
+        >{{ fullscreenLabel }}</NTooltip
+      >
     </NSpace>
   </div>
 </template>
@@ -213,12 +262,10 @@ onBeforeUnmount(() => {
   position: absolute;
   right: 16px;
   bottom: 16px;
-  z-index: 10;
   max-width: calc(100% - 32px);
   padding: 6px;
-  border-radius: 999px;
-  background: rgba(15, 23, 42, 0.72);
-  backdrop-filter: blur(10px);
+  border-radius: 8px;
+  background: rgba(15, 23, 42, 0.92);
   cursor: default;
 }
 
@@ -230,7 +277,7 @@ onBeforeUnmount(() => {
   text-align: center;
 }
 
-@media (max-width: 520px) {
+@media (max-width: 720px) {
   .image-viewer-controls {
     right: 10px;
     bottom: 10px;

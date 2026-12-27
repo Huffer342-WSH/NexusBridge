@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { computed, ref } from 'vue';
-import { NButton, NCheckbox, NInput, NSelect, NSpace } from 'naive-ui';
+import { NButton, NCheckbox, NEmpty, NInput, NSelect, NSpace } from 'naive-ui';
 import { ChevronDown, ChevronRight, Folder } from '@lucide/vue';
 import type { QBFile } from '../types';
 import { formatByteSize } from '../utils/format';
@@ -11,7 +11,6 @@ const keyword = ref('');
 const sort = ref('name');
 const collapsed = ref(new Set<string>());
 const priorities = [
-  { label: '不下载', value: 0 },
   { label: '正常', value: 1 },
   { label: '高', value: 6 },
   { label: '最高', value: 7 },
@@ -23,28 +22,34 @@ const orderOptions = [
 ];
 const selected = computed(() => props.files.filter((f) => values.value[f.index] > 0));
 const total = computed(() => selected.value.reduce((sum, f) => sum + f.size, 0));
-const matching = computed(() =>
-  props.files.filter((f) => f.name.toLowerCase().includes(keyword.value.trim().toLowerCase())),
-);
+const search = computed(() => keyword.value.trim().toLowerCase());
+const matching = computed(() => props.files.filter((f) => f.name.toLowerCase().includes(search.value)));
+const hasSelectedMatch = computed(() => matching.value.some((f) => values.value[f.index] > 0));
 const collator = new Intl.Collator('zh-CN', { numeric: true, sensitivity: 'base' });
-type Group = { path: string; children: Map<string, Group>; files: QBFile[] };
-type Row = { path: string; depth: number; file?: QBFile };
+type Group = { path: string; children: Map<string, Group>; files: QBFile[]; indices: number[] };
+type Row = { path: string; depth: number } & ({ file: QBFile } | { indices: number[] });
 const rows = computed(() => {
-  const root: Group = { path: '', children: new Map(), files: [] };
+  const root: Group = { path: '', children: new Map(), files: [], indices: [] };
   for (const f of matching.value) {
     let group = root;
     for (const part of f.name.split('/').slice(0, -1)) {
       if (!group.children.has(part))
-        group.children.set(part, { path: group.path ? group.path + '/' + part : part, children: new Map(), files: [] });
+        group.children.set(part, {
+          path: group.path ? group.path + '/' + part : part,
+          children: new Map(),
+          files: [],
+          indices: [],
+        });
       group = group.children.get(part)!;
+      if (eligible(f)) group.indices.push(f.index);
     }
     group.files.push(f);
   }
   const out: Row[] = [];
   function flatten(group: Group, depth: number) {
     for (const folder of [...group.children.values()].sort((a, b) => collator.compare(a.path, b.path))) {
-      out.push({ path: folder.path, depth });
-      if (keyword.value || !collapsed.value.has(folder.path)) flatten(folder, depth + 1);
+      out.push({ path: folder.path, depth, indices: folder.indices });
+      if (search.value || !collapsed.value.has(folder.path)) flatten(folder, depth + 1);
     }
     for (const file of group.files.sort(
       (a, b) =>
@@ -59,6 +64,22 @@ const rows = computed(() => {
 });
 function eligible(f: QBFile) {
   return !props.removing || (f.progress >= 1 && f.available);
+}
+function folderState(indices: number[]) {
+  const disabled = !!props.disabled || !!search.value || !indices.length;
+  const count = indices.reduce((sum, index) => sum + (values.value[index] ? 1 : 0), 0);
+  return {
+    checked: count > 0 && count === indices.length,
+    indeterminate: count > 0 && count < indices.length,
+    disabled,
+    'aria-disabled': disabled,
+  };
+}
+function setFolder(indices: number[], checked: boolean) {
+  if (props.disabled || search.value) return;
+  const next = { ...values.value };
+  for (const index of indices) next[index] = checked ? next[index] || 1 : 0;
+  values.value = next;
 }
 function setMatching(choose: (f: QBFile) => number) {
   const next = { ...values.value };
@@ -85,12 +106,13 @@ function toggle(path: string) {
       />
     </div>
     <NSpace size="small" align="center">
-      <NButton size="tiny" :disabled="disabled" @click="setMatching((f) => values[f.index] || 1)">全选</NButton>
-      <NButton size="tiny" :disabled="disabled" @click="setMatching((f) => (values[f.index] ? 0 : 1))">反选</NButton>
-      <NButton size="tiny" :disabled="disabled" @click="setMatching((f) => (f.video ? 1 : 0))">仅视频</NButton>
+      <NButton size="small" :disabled="disabled" @click="setMatching((f) => values[f.index] || 1)">全选</NButton>
+      <NButton size="small" :disabled="disabled || !hasSelectedMatch" @click="setMatching(() => 0)">清空</NButton>
+      <NButton size="small" :disabled="disabled" @click="setMatching((f) => (values[f.index] ? 0 : 1))">反选</NButton>
+      <NButton size="small" :disabled="disabled" @click="setMatching((f) => (f.video ? 1 : 0))">仅视频</NButton>
       <NButton
         v-if="!preview && !removing"
-        size="tiny"
+        size="small"
         :disabled="disabled"
         @click="setMatching((f) => (f.progress < 1 ? 1 : 0))"
         >仅未完成</NButton
@@ -98,58 +120,78 @@ function toggle(path: string) {
       <NSelect
         v-if="!preview && !removing"
         size="small"
-        style="width: 132px"
-        :disabled="disabled"
+        style="width: 152px"
+        :disabled="disabled || !hasSelectedMatch"
+        aria-label="已选文件优先级"
         placeholder="已选文件优先级"
         :value="null"
         :options="priorities"
         @update:value="(p) => setMatching((f) => (values[f.index] ? p : 0))"
       />
     </NSpace>
-    <small v-if="keyword">批量操作仅影响匹配的 {{ matching.length }} 个文件</small>
+    <small v-if="search">批量操作仅影响匹配的 {{ matching.length }} 个文件</small>
     <div class="rows">
       <div
         v-for="row in rows"
-        :key="row.file ? 'f' + row.file.index : 'd' + row.path"
+        :key="'file' in row ? 'f' + row.file.index : 'd' + row.path"
         :style="{ paddingLeft: Math.min(5, row.depth) * 12 + 'px' }"
       >
-        <div v-if="row.file" class="line">
+        <div v-if="'file' in row" class="line">
           <NCheckbox
+            class="file-check"
             :disabled="disabled || !eligible(row.file)"
             :aria-disabled="!!disabled || !eligible(row.file)"
             :checked="!!values[row.file.index]"
             :aria-label="row.path"
-            @update:checked="(checked) => setOne(row.file!.index, checked ? 1 : 0)"
-          />
-          <div class="name" :title="row.path">
-            <span>{{ row.path.split('/').pop() }}</span>
-            <small
-              >{{ formatByteSize(row.file.size)
-              }}<template v-if="!preview">
-                ·
-                {{
-                  row.file.progress >= 1 && !row.file.available ? '本地缺失' : Math.floor(row.file.progress * 100) + '%'
-                }}</template
-              ></small
-            >
-          </div>
+            @update:checked="(checked) => setOne(row.file.index, checked ? 1 : 0)"
+          >
+            <span class="name" :title="row.path">
+              <span>{{ row.path.split('/').pop() }}</span>
+              <small
+                >{{ formatByteSize(row.file.size)
+                }}<template v-if="!preview">
+                  ·
+                  {{
+                    row.file.progress >= 1 && !row.file.available
+                      ? '本地缺失'
+                      : Math.floor(row.file.progress * 100) + '%'
+                  }}</template
+                ></small
+              >
+            </span>
+          </NCheckbox>
           <NSelect
             v-if="!preview && !removing"
             size="small"
             style="width: 100px"
-            :disabled="disabled"
-            :value="values[row.file.index]"
+            :disabled="disabled || !values[row.file.index]"
+            :aria-label="'下载优先级 ' + row.path"
+            placeholder="未勾选"
+            :value="values[row.file.index] || null"
             :options="priorities"
-            @update:value="(p) => setOne(row.file!.index, p)"
+            @update:value="(p) => setOne(row.file.index, p)"
           />
         </div>
-        <button v-else type="button" class="folder" :disabled="!!keyword" @click="toggle(row.path)">
-          <component :is="collapsed.has(row.path) && !keyword ? ChevronRight : ChevronDown" :size="14" /><Folder
-            :size="16"
-          />{{ row.path.split('/').pop() }}
-        </button>
+        <div v-else class="line">
+          <NCheckbox
+            v-bind="folderState(row.indices)"
+            :aria-label="'选择整个目录 ' + row.path"
+            :title="search ? '清除搜索后可选择整个目录' : row.path"
+            @update:checked="(checked) => setFolder(row.indices, checked)"
+          />
+          <button
+            type="button"
+            class="folder"
+            :disabled="!!search"
+            :aria-expanded="!!search || !collapsed.has(row.path)"
+            @click="toggle(row.path)"
+          >
+            <component :is="collapsed.has(row.path) && !search ? ChevronRight : ChevronDown" :size="14" />
+            <Folder :size="16" />{{ row.path.split('/').pop() }}
+          </button>
+        </div>
       </div>
-      <small v-if="!rows.length">没有匹配的文件</small>
+      <NEmpty v-if="!rows.length" size="small" description="没有匹配的文件" />
     </div>
     <strong
       >{{ removing ? '待删除' : '已选择下载' }} {{ selected.length }} / {{ files.length }} ·
@@ -183,6 +225,9 @@ function toggle(path: string) {
   padding: 8px 0;
 }
 .folder {
+  min-width: 0;
+  padding: 0;
+  text-align: left;
   background: none;
   border: 0;
   color: #2563eb;
@@ -190,13 +235,32 @@ function toggle(path: string) {
   font: inherit;
   overflow-wrap: anywhere;
 }
+.folder:disabled {
+  color: #667085;
+  cursor: not-allowed;
+}
+.folder svg,
+.line > .n-select {
+  flex: none;
+}
 .line {
   border-bottom: 1px solid #f1f5f9;
 }
-.name {
-  display: grid;
+.file-check {
   flex: 1;
   min-width: 0;
+  align-items: center;
+}
+.file-check :deep(.n-checkbox__label) {
+  min-width: 0;
+  flex: 1;
+}
+.name {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+}
+.rows .n-empty {
+  padding-block: 16px;
 }
 .name span {
   overflow: hidden;

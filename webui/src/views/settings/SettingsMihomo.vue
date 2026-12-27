@@ -27,7 +27,7 @@ import { isWailsDesktop, openExternalURL } from '../../utils/runtime';
 import MihomoInstanceModal from './MihomoInstanceModal.vue';
 import MihomoPreviewModal from './MihomoPreviewModal.vue';
 
-const emit = defineEmits<{ message: [value: string] }>();
+const emit = defineEmits<{ message: [value: string, type?: 'success' | 'info'] }>();
 const registry = ref<MihomoInstances>();
 const selected = ref('');
 const detail = ref<MihomoDetail>();
@@ -38,7 +38,7 @@ const loading = ref(false);
 const busy = ref(false);
 const disabled = computed(() => loading.value || busy.value);
 const error = ref('');
-const managing = ref(false);
+const managing = ref<'create' | 'edit'>();
 const plan = ref<{ action: MihomoAction; name?: string }>();
 const subscription = ref<MihomoSubscription>();
 const editing = ref(false);
@@ -81,6 +81,24 @@ const recoverable = computed(
   () =>
     instance.value?.frozen || ['unverified', 'source_error', 'pending_reload'].includes(instance.value?.state ?? ''),
 );
+const connectionNotice = computed(() => {
+  const current = detail.value;
+  if (!current || !current.instance.controller) return '';
+  if (current.controller_error) return current.controller_error;
+  if (current.controller.status === 'auth_required') return '请在管理实例中确认控制器地址并授权密钥。';
+  if (current.controller.status === 'configure_controller') return '7890 是代理端口，请指定控制端口。';
+  if (!connected.value) return '无法连接控制器，请检查主机和控制端口。';
+  return blocked.value ? '请在管理实例中填写对端重载路径。' : '';
+});
+const showState = computed(() => {
+  const v = instance.value;
+  return v && !external.value && (v.frozen || (v.managed && v.state !== 'running' && !detail.value?.config_error));
+});
+const noticeType = computed(() => {
+  if (error.value || detail.value?.config_error || instance.value?.frozen) return 'error';
+  if (external.value || connectionNotice.value || instance.value?.state === 'source_error') return 'warning';
+  return 'info';
+});
 
 async function load(id = selected.value) {
   loading.value = true;
@@ -99,14 +117,20 @@ async function load(id = selected.value) {
   }
 }
 
+async function closeManagement(refresh: boolean, action?: MihomoAction) {
+  const id = selected.value;
+  managing.value = undefined;
+  if (refresh) await load(id);
+  if (action && selected.value === id && instance.value) preview(action);
+}
+
 function saved(id: string, message: string) {
-  managing.value = false;
-  emit('message', message);
+  managing.value = undefined;
+  emit('message', message, 'success');
   void load(id);
 }
 
 function preview(action: MihomoAction, name?: string) {
-  managing.value = false;
   plan.value = { action, name };
 }
 
@@ -114,7 +138,7 @@ async function applied(failure: string) {
   plan.value = undefined;
   await load();
   if (failure) error.value = failure;
-  else emit('message', '配置操作已完成');
+  else emit('message', '配置操作已完成', 'success');
 }
 
 function openSubscription(name?: string) {
@@ -131,7 +155,7 @@ async function change(action: () => Promise<unknown>, message: string) {
   try {
     await action();
     subscription.value = undefined;
-    emit('message', message);
+    emit('message', message, 'success');
   } catch (cause) {
     failure = cause instanceof Error ? cause.message : '操作失败';
   } finally {
@@ -150,9 +174,17 @@ async function change(action: () => Promise<unknown>, message: string) {
 function submit() {
   const input = subscription.value;
   if (!input || !writable.value) return;
-  if (editing.value)
-    void change(() => api.updateMihomoProvider(selected.value, input.name, input.url.trim()), '订阅地址已保存');
-  else void change(() => api.createMihomoProvider(selected.value, input), '订阅已添加');
+  const url = input.url.trim();
+  if (editing.value) {
+    if (!url) {
+      subscription.value = undefined;
+      emit('message', '已保留原订阅地址', 'info');
+      return;
+    }
+    void change(() => api.updateMihomoProvider(selected.value, input.name, url), '订阅地址已保存');
+  } else if (url && input.name.trim()) {
+    void change(() => api.createMihomoProvider(selected.value, { ...input, url }), '订阅已添加');
+  }
 }
 
 function providerStatus(p: MihomoDetail['providers'][number]) {
@@ -198,29 +230,36 @@ onMounted(() => load());
           </template>
         </NSpace>
         <NSpace align="center">
-          <a
+          <NButton
             v-if="instance?.panel"
-            class="panel-link"
+            tag="a"
+            secondary
             :href="instance.panel"
             target="_blank"
             rel="noopener noreferrer"
             @click="openPanel"
           >
-            <NIcon :component="ExternalLink" :size="18" />
-            <span>打开面板</span>
-          </a>
+            <template #icon><NIcon :component="ExternalLink" /></template>打开面板
+          </NButton>
           <NTooltip v-else>
             <template #trigger>
               <span>
-                <NButton disabled>
+                <NButton secondary disabled>
                   <template #icon><NIcon :component="ExternalLink" /></template>打开面板
                 </NButton>
               </span>
             </template>
             请先在管理实例中配置浏览器面板地址
           </NTooltip>
-          <NButton :disabled="disabled || !registry" @click="managing = true">
+          <NButton :disabled="disabled || !instance" @click="managing = 'edit'">
             <template #icon><NIcon :component="Settings2" /></template>管理实例
+          </NButton>
+          <NButton
+            :type="selected ? 'default' : 'primary'"
+            :disabled="disabled || !registry"
+            @click="managing = 'create'"
+          >
+            <template #icon><NIcon :component="Plus" /></template>新建实例
           </NButton>
           <NButton aria-label="刷新实例状态" :loading="loading" :disabled="busy" @click="load()">
             <template #icon><NIcon :component="RefreshCw" /></template>
@@ -228,86 +267,85 @@ onMounted(() => load());
         </NSpace>
       </div>
     </NCard>
-    <NAlert v-if="error" type="error" class="text-break">{{ error }}</NAlert>
+    <NAlert v-if="error && !detail" type="error" class="text-break">{{ error }}</NAlert>
     <NSpin v-if="loading && !detail" />
     <NCard v-else-if="registry && !selected" :bordered="false">
-      <NEmpty description="尚未连接 Mihomo。输入主机和控制端口测试连接，或绑定本地启动文件。">
-        <template #extra><NButton type="primary" @click="managing = true">新建实例</NButton></template>
-      </NEmpty>
+      <NEmpty description="暂无实例。新建实例后可连接控制器或绑定本地启动文件。" />
     </NCard>
     <template v-if="instance && detail">
-      <NAlert v-if="detail.config_error" type="error">{{ detail.config_error }}</NAlert>
-      <NAlert v-if="external" type="warning" title="配置已被外部修改" class="text-break">
-        已暂停写入。变化字段　{{ instance.external_changes?.join('、') }}
-        <NSpace class="actions">
-          <NButton
-            v-if="!instance.frozen && detail.config_exists && !detail.config_error"
-            :disabled="disabled"
-            @click="preview('takeover')"
-            >重新预览并接管</NButton
-          >
-          <NButton secondary type="error" :disabled="disabled" @click="preview('exit')">保留外部配置并退出管理</NButton>
-        </NSpace>
-      </NAlert>
-      <NAlert v-if="!connected || blocked" :type="instance.controller ? 'warning' : 'info'">
-        <template v-if="detail.controller_error">{{ detail.controller_error }}。运行统计暂不可用。 </template>
-        <template v-else-if="detail.controller.status === 'auth_required'"
-          >请在管理实例中确认控制器地址并授权密钥。</template
-        >
-        <template v-else-if="detail.controller.status === 'configure_controller'"
-          >7890 是代理端口，请指定控制端口。</template
-        >
-        <template v-else-if="!instance.controller">仅管理本地文件。可在管理实例中输入主机和控制端口测试连接。</template>
-        <template v-else>请先在管理实例中填写对端重载路径。</template>
-        <NButton
-          v-if="instance.controller && !connected"
-          size="small"
-          text
-          type="primary"
-          :disabled="disabled"
-          @click="load()"
-          >重试连接</NButton
-        >
-      </NAlert>
-      <NAlert v-if="instance.hint" type="info"
-        >{{ instance.hint }}，再绑定 NexusBridge 可写的本地路径和对端重载路径。</NAlert
-      >
       <NAlert
-        v-if="(instance.managed || instance.frozen) && !external"
-        :type="instance.frozen ? 'error' : instance.state === 'source_error' ? 'warning' : 'info'"
+        v-if="error || detail.config_error || external || connectionNotice || showState"
+        :type="noticeType"
+        class="text-break"
       >
-        {{ statuses[instance.state] }}{{ !connected && instance.state === 'running' ? '（上次核实）' : '' }}
-        <template v-if="instance.frozen">。请核实运行状态或回滚，普通写入已暂停。</template>
-        <template v-else-if="instance.state === 'source_error'"
-          >。配置已保存，请检查订阅源，重试更新节点或回滚。</template
-        >
-        <NSpace v-if="recoverable && (instance.controller || instance.backup_path)" class="actions">
-          <NButton
-            v-if="instance.controller"
-            size="small"
-            :disabled="disabled || blocked || !!detail.config_error"
-            @click="change(() => api.recoverMihomo(selected), '已核实运行状态')"
-            >{{ instance.frozen ? '重新核实并解冻' : '重载并核实' }}</NButton
-          >
-          <NButton
-            v-if="instance.backup_path"
-            size="small"
-            type="error"
-            secondary
-            :disabled="disabled || blocked || !!detail.config_error"
-            @click="preview('rollback')"
-            >回滚上一版</NButton
-          >
-          <NButton
-            v-if="instance.original_path && !instance.frozen"
-            size="small"
-            type="error"
-            secondary
-            :disabled="disabled || !writable"
-            @click="preview('restore')"
-            >恢复原文件</NButton
-          >
-        </NSpace>
+        <div class="notices">
+          <p v-if="error">{{ error }}</p>
+          <p v-if="detail.config_error && detail.config_error !== error">{{ detail.config_error }}</p>
+          <div v-if="external">
+            配置已被外部修改，已暂停写入。<span v-if="instance.external_changes?.length"
+              >变化字段：{{ instance.external_changes.join('、') }}</span
+            >
+            <NSpace class="actions">
+              <NButton
+                v-if="!instance.frozen && detail.config_exists && !detail.config_error"
+                :disabled="disabled"
+                @click="preview('takeover')"
+                >重新预览并接管</NButton
+              >
+              <NButton secondary type="error" :disabled="disabled" @click="preview('exit')"
+                >保留外部配置并退出管理</NButton
+              >
+            </NSpace>
+          </div>
+          <NSpace v-if="connectionNotice" align="center">
+            <span v-if="connectionNotice !== error && connectionNotice !== detail.config_error">{{
+              connectionNotice
+            }}</span>
+            <NButton
+              v-if="instance.controller && !connected"
+              size="small"
+              text
+              type="primary"
+              :disabled="disabled"
+              @click="load()"
+              >重试连接</NButton
+            >
+          </NSpace>
+          <div v-if="showState">
+            {{ statuses[instance.state] }}
+            <template v-if="instance.frozen">。请核实运行状态或回滚，普通写入已暂停。</template>
+            <template v-else-if="instance.state === 'source_error'"
+              >。配置已保存，请检查订阅源，重试更新节点或回滚。</template
+            >
+            <NSpace v-if="recoverable && (instance.controller || instance.backup_path)" class="actions">
+              <NButton
+                v-if="instance.controller"
+                size="small"
+                :disabled="disabled || blocked || !!detail.config_error"
+                @click="change(() => api.recoverMihomo(selected), '已核实运行状态')"
+                >{{ instance.frozen ? '重新核实并解冻' : '重载并核实' }}</NButton
+              >
+              <NButton
+                v-if="instance.backup_path"
+                size="small"
+                type="error"
+                secondary
+                :disabled="disabled || blocked || !!detail.config_error"
+                @click="preview('rollback')"
+                >回滚上一版</NButton
+              >
+              <NButton
+                v-if="instance.original_path && !instance.frozen"
+                size="small"
+                type="error"
+                secondary
+                :disabled="disabled || !writable"
+                @click="preview('restore')"
+                >恢复原文件</NButton
+              >
+            </NSpace>
+          </div>
+        </div>
       </NAlert>
       <NCard :bordered="false">
         <div class="media-title-row">
@@ -328,8 +366,11 @@ onMounted(() => load());
             >{{ detail.config_exists ? '使用模板接管' : '初始化配置' }}</NButton
           >
         </div>
-        <p v-if="instance.config_path" class="muted text-break">
+        <p v-if="instance.config_path" class="muted text-break actions">
           {{ instance.config_path }}{{ !detail.config_exists && !detail.config_error ? ' · 启动文件不存在' : '' }}
+        </p>
+        <p v-else-if="instance.hint" class="muted text-break actions">
+          {{ instance.hint }}，再绑定本地路径和对端重载路径。
         </p>
         <NList v-if="detail.providers.length">
           <NListItem v-for="provider in detail.providers" :key="provider.name">
@@ -348,11 +389,14 @@ onMounted(() => load());
                 </div>
               </div>
               <div class="muted">
-                更新时间　{{ provider.updated_at ? new Date(provider.updated_at).toLocaleString() : '—' }}
+                更新时间 {{ provider.updated_at ? new Date(provider.updated_at).toLocaleString() : '—' }}
               </div>
-              <NTag size="small" :type="provider.live && !provider.nodes ? 'warning' : 'default'">{{
-                providerStatus(provider)
-              }}</NTag>
+              <NTag
+                size="small"
+                :bordered="false"
+                :type="provider.live ? (provider.nodes ? 'success' : 'warning') : connected ? 'warning' : 'default'"
+                >{{ providerStatus(provider) }}</NTag
+              >
               <NSpace v-if="instance.managed" size="small">
                 <NButton
                   size="small"
@@ -388,12 +432,11 @@ onMounted(() => load());
     </template>
     <MihomoInstanceModal
       v-if="managing && registry"
-      :instance="instance"
+      :instance="managing === 'edit' ? instance : undefined"
       :default-path="registry.default_config_path"
-      :writable="writable"
-      @close="managing = false"
+      :writable="writable && !disabled"
+      @close="closeManagement"
       @saved="saved"
-      @preview="preview"
     />
     <MihomoPreviewModal
       v-if="plan && instance"
@@ -415,7 +458,7 @@ onMounted(() => load());
       :close-on-esc="!busy"
       @update:show="subscription = undefined"
     >
-      <NForm :disabled="busy" @submit.prevent="submit">
+      <NForm class="settings-form" :show-feedback="false" :disabled="busy" @submit.prevent="submit">
         <NFormItem label="名称" required
           ><NInput v-model:value="subscription.name" :disabled="busy || editing" placeholder="订阅名称"
         /></NFormItem>
@@ -427,14 +470,15 @@ onMounted(() => load());
         <NFormItem label="订阅 URL" :required="!editing">
           <NInput
             v-model:value="subscription.url"
-            type="password"
-            autocomplete="new-password"
+            :type="editing ? 'password' : 'text'"
+            autocomplete="off"
             show-password-on="click"
+            @update:value="formError = ''"
             :placeholder="editing ? '原地址已隐藏，留空保留' : 'https://example.com/subscription'"
           />
         </NFormItem>
         <NAlert v-if="formError" type="error">{{ formError }}</NAlert>
-        <NSpace class="actions" justify="end">
+        <NSpace justify="end">
           <NButton :disabled="busy" @click="subscription = undefined">取消</NButton>
           <NButton
             type="primary"
@@ -456,27 +500,9 @@ onMounted(() => load());
 .instance-select {
   width: min(240px, calc(100vw - 112px));
 }
-.panel-link {
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-  height: 34px;
-  padding: 0 14px;
-  border: 1px solid #e0e0e6;
-  border-radius: 6px;
-  color: rgb(51 54 57);
-  font-size: 14px;
-  text-decoration: none;
-  box-sizing: border-box;
-  transition:
-    color 0.2s ease,
-    border-color 0.2s ease;
-}
-.panel-link:hover,
-.panel-link:focus-visible {
-  color: #1d4ed8;
-  border-color: #1d4ed8;
-  outline: none;
+.notices {
+  display: grid;
+  gap: 8px;
 }
 .provider {
   display: grid;

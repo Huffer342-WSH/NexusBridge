@@ -2,6 +2,9 @@ import { defineConfig } from 'vite';
 import vue from '@vitejs/plugin-vue';
 
 export default defineConfig({
+  worker: {
+    format: 'es',
+  },
   plugins: [
     vue({
       template: {

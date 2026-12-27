@@ -1,19 +1,35 @@
 <script setup lang="ts">
 import { File, FolderOpen, RotateCcw } from '@lucide/vue';
 import { computed, ref, watch } from 'vue';
-import { NAlert, NButton, NEmpty, NIcon, NInputNumber, NModal, NSpace, NSpin, NSwitch, NTag } from 'naive-ui';
+import {
+  NAlert,
+  NButton,
+  NEmpty,
+  NIcon,
+  NInputNumber,
+  NModal,
+  NPopconfirm,
+  NSpace,
+  NSpin,
+  NSwitch,
+  NTag,
+} from 'naive-ui';
 import { api } from '../../api';
+import { formatRecoveryStatusLabel, resolveSiteName } from '../../utils/labels';
 import type {
   RecoveryBatchItemResult,
   RecoveryBatchResult,
   RecoveryPreview,
+  RecoveryResult,
   RecoveryScanItem,
   RecoveryScanResult,
+  Site,
   TorrentSizeIndexStatus,
 } from '../../types';
 
 const props = defineProps<{
   path: string;
+  sites: Site[];
   sizeIndexReady: boolean;
   sizeIndex: TorrentSizeIndexStatus | null;
   sizeIndexLoading: boolean;
@@ -23,7 +39,7 @@ const props = defineProps<{
 const emit = defineEmits<{
   rebuild: [];
   message: [value: string];
-  recover: [path: string, preview?: RecoveryPreview];
+  recover: [path: string, preview?: RecoveryPreview, result?: RecoveryResult];
 }>();
 
 const scanOpen = ref(false);
@@ -39,7 +55,12 @@ const scanning = ref(false);
 const scanDepth = ref(1);
 const scanWebSearch = ref(false);
 const scanUsedWebSearch = ref(false);
+const scanUsedDepth = ref(1);
+const optionsChanged = computed(
+  () => scanWebSearch.value !== scanUsedWebSearch.value || scanDepth.value !== scanUsedDepth.value,
+);
 const scanResult = ref<RecoveryScanResult | null>(null);
+const processed = ref(new Map<string, RecoveryResult>());
 const scanError = ref('');
 const batchRecovering = ref(false);
 const batchRecoveryResult = ref<RecoveryBatchResult | null>(null);
@@ -47,32 +68,56 @@ const batchRecoveryError = ref('');
 const batchRecoveryActioning = ref('');
 const batchBusy = computed(() => batchRecovering.value || !!batchRecoveryActioning.value);
 
-const scanCandidates = computed(() => scanResult.value?.items.filter((item) => item.status !== 'none') ?? []);
-const matchedScanItems = computed(
-  () => scanResult.value?.items.filter((item) => item.status === 'matched' && item.preview.matches.length === 1) ?? [],
+const scanCandidates = computed(() => {
+  const submitted = new Set(batchRecoveryResult.value?.items.filter((item) => item.result).map((item) => item.path));
+  return scanResult.value?.items.filter((item) => item.status !== 'none' && !submitted.has(item.path)) ?? [];
+});
+const matchedScanItems = computed(() =>
+  scanCandidates.value.filter(
+    (item) => !processed.value.has(item.path) && item.status === 'matched' && item.preview.matches.length === 1,
+  ),
 );
 
+function recordRecovery(path: string, result: RecoveryResult | null) {
+  if (!scanOpen.value) return;
+  if (result) processed.value.set(path, result);
+  else processed.value.delete(path);
+}
+
+function candidateStatus(item: RecoveryScanItem) {
+  const result = processed.value.get(item.path);
+  return result ? (result.started ? 'recovered' : 'needs_attention') : item.status;
+}
+
+function statusType(status: string) {
+  if (status === 'matched' || status === 'recovered') return 'success';
+  if (status === 'ambiguous' || status === 'needs_attention') return 'warning';
+  if (status === 'skipped') return 'default';
+  return 'error';
+}
+
 async function scanCurrentDirectory() {
-  if (!props.path || batchBusy.value) return;
+  if (!props.path || batchBusy.value || (scanning.value && !optionsChanged.value)) return;
   const seq = ++scanSeq;
   scanOpen.value = true;
   scanError.value = '';
   batchRecoveryError.value = '';
   batchRecoveryResult.value = null;
   scanResult.value = null;
+  processed.value.clear();
   if (!props.sizeIndexReady) return;
   scanning.value = true;
-  const webSearch = scanWebSearch.value;
+  scanUsedWebSearch.value = scanWebSearch.value;
+  scanUsedDepth.value = scanDepth.value;
   try {
     const result = await api.scanRecoveryCandidates({
       path: props.path,
-      search_mode: webSearch ? 'database_then_site' : 'database',
-      max_depth: scanDepth.value,
+      search_mode: scanUsedWebSearch.value ? 'database_then_site' : 'database',
+      max_depth: scanUsedDepth.value,
       limit: 200,
     });
     if (seq !== scanSeq) return;
     scanResult.value = result;
-    scanUsedWebSearch.value = webSearch;
   } catch (error) {
     if (seq === scanSeq) scanError.value = error instanceof Error ? error.message : '目录扫描失败';
   } finally {
@@ -136,12 +181,12 @@ async function controlBatchRecovery(item: RecoveryBatchItemResult, action: 'star
 }
 
 function recoverScanItem(item: RecoveryScanItem) {
-  if (batchBusy.value) return;
-  scanOpen.value = false;
-  emit('recover', item.path, item.status === 'error' ? undefined : item.preview);
+  const result = processed.value.get(item.path);
+  if (batchBusy.value || result?.started) return;
+  emit('recover', item.path, item.status === 'error' ? undefined : item.preview, result);
 }
 
-defineExpose({ open: scanCurrentDirectory });
+defineExpose({ open: scanCurrentDirectory, recordRecovery });
 </script>
 
 <template>
@@ -156,7 +201,10 @@ defineExpose({ open: scanCurrentDirectory });
     :content-style="{ maxHeight: 'min(75vh, 760px)', overflowY: 'auto' }"
     style="width: min(860px, calc(100vw - 32px))"
   >
-    <div class="scan-index">
+    <div
+      v-if="sizeIndexError || !sizeIndex || sizeIndex.pending || sizeIndex.failed || sizeIndexLoading"
+      class="scan-index"
+    >
       <span v-if="sizeIndexError" class="scan-error">{{ sizeIndexError }}</span>
       <span v-else-if="sizeIndex">
         Torrent 大小索引 {{ sizeIndex.indexed }}/{{ sizeIndex.total }}
@@ -170,23 +218,37 @@ defineExpose({ open: scanCurrentDirectory });
     </div>
     <div class="scan-toolbar">
       <span>递归深度</span>
-      <NInputNumber v-model:value="scanDepth" :disabled="scanning || batchBusy" :clearable="false" :min="1" :max="5" />
+      <NInputNumber
+        v-model:value="scanDepth"
+        :disabled="batchBusy"
+        :clearable="false"
+        :min="1"
+        :max="5"
+        :precision="0"
+        :input-props="{ 'aria-label': '递归深度' }"
+      />
       <span class="scan-web-option">
         <NSwitch
           v-model:value="scanWebSearch"
-          :disabled="scanning || batchBusy"
-          :aria-disabled="scanning || batchBusy"
+          :disabled="batchBusy"
+          :aria-disabled="batchBusy"
+          aria-label="启用网页搜索"
           data-testid="scan-web-search"
         />
         启用网页搜索
       </span>
       <NButton
-        :disabled="batchBusy || !sizeIndexReady || sizeIndexLoading"
-        :loading="scanning"
+        :disabled="batchBusy || !sizeIndexReady || sizeIndexLoading || (scanning && !optionsChanged)"
+        :loading="scanning && !optionsChanged"
         @click="scanCurrentDirectory"
         >重新扫描</NButton
       >
     </div>
+    <p v-if="(scanning || scanResult) && optionsChanged" class="muted">
+      当前扫描使用深度 {{ scanUsedDepth }}，{{
+        scanUsedWebSearch ? '已启用' : '未启用'
+      }}网页搜索。点击「重新扫描」应用新设置。
+    </p>
     <NAlert v-if="scanWebSearch" type="warning" :bordered="false" class="modal-alert">
       数据库未匹配的条目会继续搜索已配置站点，目录较大时可能产生较多网页请求。
     </NAlert>
@@ -198,19 +260,27 @@ defineExpose({ open: scanCurrentDirectory });
           >，已达到上限</span
         >。
       </p>
-      <NSpace v-if="scanResult && !batchRecoveryResult" align="center" class="scan-batch-actions">
-        <NButton
-          type="primary"
-          :loading="batchRecovering"
+      <div v-if="scanResult && !batchRecoveryResult" class="scan-batch-actions">
+        <NPopconfirm
           :disabled="batchBusy || !matchedScanItems.length"
-          data-testid="recover-scan-batch"
-          @click="recoverMatchedScanItems"
+          positive-text="确认恢复"
+          negative-text="取消"
+          @positive-click="void recoverMatchedScanItems()"
         >
-          <template #icon><NIcon :component="RotateCcw" /></template>
-          自动恢复 {{ matchedScanItems.length }} 项
-        </NButton>
-        <span>点击后串行执行全部唯一候选，不再逐项确认。</span>
-      </NSpace>
+          <template #trigger>
+            <NButton
+              type="primary"
+              :loading="batchRecovering"
+              :disabled="batchBusy || !matchedScanItems.length"
+              data-testid="recover-scan-batch"
+            >
+              <template #icon><NIcon :component="RotateCcw" /></template>
+              自动恢复 {{ matchedScanItems.length }} 项
+            </NButton>
+          </template>
+          将串行提交 {{ matchedScanItems.length }} 个唯一匹配候选到 qB，确认恢复吗？
+        </NPopconfirm>
+      </div>
       <NAlert
         v-if="batchRecoveryResult"
         :type="batchRecoveryResult.failed || batchRecoveryResult.needs_attention ? 'warning' : 'success'"
@@ -228,12 +298,9 @@ defineExpose({ open: scanCurrentDirectory });
         >
           <span
             ><strong>{{ item.path }}</strong
-            ><small>{{ item.error || `${item.site_id}/${item.torrent_id}` }}</small></span
+            ><small>{{ item.error || `${resolveSiteName(item.site_id, sites)}/${item.torrent_id}` }}</small></span
           >
-          <NTag
-            :type="item.status === 'recovered' ? 'success' : item.status === 'needs_attention' ? 'warning' : 'error'"
-            >{{ item.status }}</NTag
-          >
+          <NTag :type="statusType(item.status)">{{ formatRecoveryStatusLabel(item.status) }}</NTag>
           <NSpace v-if="item.result?.can_start || item.result?.can_delete" size="small">
             <NButton
               v-if="item.result.can_delete"
@@ -257,25 +324,25 @@ defineExpose({ open: scanCurrentDirectory });
           </NSpace>
         </div>
       </div>
-      <NEmpty v-if="scanResult && !scanCandidates.length" description="未发现可恢复候选" />
+      <NEmpty v-if="scanResult && !batchRecoveryResult && !scanCandidates.length" description="未发现可恢复候选" />
       <div class="scan-list">
         <button
           v-for="item in scanCandidates"
           :key="item.path"
           type="button"
           class="scan-item"
-          :disabled="batchBusy"
+          :disabled="batchBusy || !!processed.get(item.path)?.started"
           @click="recoverScanItem(item)"
         >
           <NIcon :component="item.is_dir ? FolderOpen : File" />
           <span
             ><strong>{{ item.name }}</strong
             ><small>{{ item.path }}</small
-            ><small v-if="item.status === 'error'" class="scan-error">{{ item.reason || '扫描失败' }}</small></span
+            ><small v-if="candidateStatus(item) === 'error'" class="scan-error">{{
+              item.reason || '扫描失败'
+            }}</small></span
           >
-          <NTag :type="item.status === 'matched' ? 'success' : item.status === 'ambiguous' ? 'warning' : 'error'">{{
-            item.status
-          }}</NTag>
+          <NTag :type="statusType(candidateStatus(item))">{{ formatRecoveryStatusLabel(candidateStatus(item)) }}</NTag>
         </button>
       </div>
     </NSpin>
@@ -291,7 +358,7 @@ defineExpose({ open: scanCurrentDirectory });
   gap: 8px;
   margin-top: 16px;
 }
-.scan-item span {
+.scan-item > span {
   display: grid;
   min-width: 0;
   flex: 1;

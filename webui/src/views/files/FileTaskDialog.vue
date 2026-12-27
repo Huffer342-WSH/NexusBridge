@@ -17,6 +17,7 @@ import {
 import { api } from '../../api';
 import type { FileEntry, FileQBTask, QBCategory } from '../../types';
 import FilePickerDialog from '../../components/FilePickerDialog.vue';
+import { formatQBStateLabel } from '../../utils/labels';
 import HelpHint from '../../components/HelpHint.vue';
 import QBDeleteButton from '../../components/QBDeleteButton.vue';
 
@@ -168,6 +169,7 @@ async function saveTaskManagement() {
 
 const deleteTask = ref<FileQBTask | null>(null);
 const deletingTask = ref(false);
+const taskBusy = computed(() => deletingTask.value || manageBusy.value);
 const deleteTaskError = ref('');
 
 watch(
@@ -223,30 +225,39 @@ defineExpose({ open: openTaskManager });
     v-model:show="taskDialogOpen"
     preset="card"
     title="关联 qB 任务"
+    :closable="!taskBusy"
+    :mask-closable="!taskBusy"
+    :close-on-esc="!taskBusy"
     class="recovery-modal"
     style="width: min(720px, calc(100vw - 32px))"
   >
-    <NSpace align="center" :wrap="false" style="margin-bottom: 12px">
-      <span style="overflow-wrap: anywhere">当前路径：{{ managedEntry?.path }}</span>
-      <HelpHint label="任务关联与操作范围说明">
-        目录列出其包含的任务。移动和删除会影响整个任务，可能涉及多集视频。
-      </HelpHint>
-    </NSpace>
+    <div class="task-info">
+      <span
+        >当前路径：{{ managedEntry?.path }}
+        <HelpHint label="任务关联与操作范围说明"
+          >目录会列出其下关联的所有 qB 任务。移动或删除会影响整个任务，请先核对内容路径和 Hash。</HelpHint
+        >
+      </span>
+      <span class="muted">移动或删除会影响整个任务，可能涉及多集视频。</span>
+    </div>
     <NAlert v-if="!ready" type="warning">暂时无法确认任务归属，请等待同步完成或关闭后刷新。</NAlert>
     <NSpace v-else vertical class="task-list">
       <NCard v-for="task in managedEntry?.qb_tasks" :key="task.hash" size="small">
-        <div style="overflow-wrap: anywhere">
+        <div class="task-info">
           <strong>{{ task.name }}</strong>
-          <p>{{ task.category || '无分类' }} · {{ task.state }}</p>
-          <p>内容路径：{{ task.content_path }}</p>
-          <p v-if="task.save_path !== task.content_path">保存路径：{{ task.save_path }}</p>
-          <p>Hash：{{ task.hash }}</p>
+          <span>{{ task.category || '无分类' }} · {{ formatQBStateLabel(task.state) }}</span>
+          <span class="muted">内容路径：{{ task.content_path }}</span>
+          <span v-if="task.save_path && task.save_path !== task.content_path" class="muted"
+            >保存路径：{{ task.save_path }}</span
+          >
+          <span class="muted">Hash：{{ task.hash }}</span>
         </div>
         <NSpace style="margin-bottom: 12px">
-          <NButton @click="editTask(task, 'location')">移动任务目录</NButton>
-          <NButton @click="editTask(task, 'category')">设置分类并移动</NButton>
+          <NButton :disabled="taskBusy" @click="editTask(task, 'location')">移动任务目录</NButton>
+          <NButton :disabled="taskBusy" @click="editTask(task, 'category')">设置分类并移动</NButton>
         </NSpace>
         <QBDeleteButton
+          :target-hash="task.hash"
           :loading="deletingTask"
           :error="deleteTask?.hash === task.hash ? deleteTaskError : undefined"
           @confirm="(deleteFiles) => deleteManagedTask(task, deleteFiles)"
@@ -263,21 +274,24 @@ defineExpose({ open: openTaskManager });
     style="width: min(720px, calc(100vw - 32px))"
     :closable="!manageBusy"
     :mask-closable="!manageBusy"
+    :close-on-esc="!manageBusy"
     @update:show="
       (show) => {
         if (!show && !manageBusy) manageTarget = null;
       }
     "
   >
-    <p style="overflow-wrap: anywhere">任务：{{ manageTarget?.name }}</p>
-    <p style="overflow-wrap: anywhere">当前保存目录：{{ manageTarget?.save_path }}</p>
-    <HelpHint label="分类与移动行为说明">
-      {{
-        manageMode === 'category'
-          ? 'qB 将启用自动管理，按分类路径移动整个任务。'
-          : 'qB 将切换为手动管理，移动整个任务到指定目录。'
-      }}
-    </HelpHint>
+    <div class="task-info">
+      <strong>{{ manageTarget?.name }}</strong>
+      <span class="muted">当前保存目录：{{ manageTarget?.save_path }}</span>
+      <span class="muted">
+        {{
+          manageMode === 'category'
+            ? 'qB 将启用自动管理，按分类路径移动整个任务。'
+            : 'qB 将切换为手动管理，移动整个任务到指定目录。'
+        }}
+      </span>
+    </div>
     <NSpace v-if="manageMode === 'category'" vertical>
       <NRadioGroup v-model:value="newCategory" :disabled="manageBusy || manageLoading">
         <NRadioButton :value="false">已有分类</NRadioButton><NRadioButton :value="true">新建分类</NRadioButton>
@@ -285,6 +299,7 @@ defineExpose({ open: openTaskManager });
       <NSelect
         v-if="!newCategory"
         v-model:value="manageValue"
+        aria-label="已有分类"
         filterable
         :loading="manageLoading"
         :disabled="manageBusy || manageLoading"
@@ -296,7 +311,7 @@ defineExpose({ open: openTaskManager });
         <NSpace align="center"
           ><NSwitch v-model:value="inheritCategoryPath" :disabled="manageBusy" />继承默认保存目录</NSpace
         >
-        <NSpace v-if="!inheritCategoryPath" vertical>
+        <div v-if="!inheritCategoryPath" class="path-field">
           <NInput
             v-model:value="newCategoryPath"
             :disabled="manageBusy"
@@ -305,7 +320,7 @@ defineExpose({ open: openTaskManager });
           <NButton :disabled="manageBusy" @click="browseTaskDirectory('category')">
             <template #icon><NIcon :component="FolderOpen" /></template>浏览目录
           </NButton>
-        </NSpace>
+        </div>
         <NAlert v-if="manageCategories.some((c) => c.name === newCategoryName.trim())" type="warning"
           >分类已存在，请选择已有分类。</NAlert
         >
@@ -320,16 +335,16 @@ defineExpose({ open: openTaskManager });
       >
         保存目录预览：{{ categoryPreview || '暂无法获取默认目录，最终路径由 qB 决定' }}
       </p>
-      <HelpHint label="分类路径继承说明"
-        >继承时使用父分类目录并追加子分类名；显式相对路径以 qB 默认目录为基准。实际路径以 qB 为准。</HelpHint
-      >
+      <span class="muted">继承时在父目录下追加分类名，手填的相对路径以 qB 默认目录为准。</span>
     </NSpace>
     <NSpace v-else vertical>
-      <NInput v-model:value="manageValue" :disabled="manageBusy" placeholder="qB 保存目录的绝对路径" />
-      <NButton :disabled="manageBusy" @click="browseTaskDirectory('location')">
-        <template #icon><NIcon :component="FolderOpen" /></template>浏览目录
-      </NButton>
-      <HelpHint label="可浏览目录的范围">浏览 NexusBridge 所在机器的目录；远程 qB 请手动填写它的保存路径。</HelpHint>
+      <div class="path-field">
+        <NInput v-model:value="manageValue" :disabled="manageBusy" placeholder="qB 保存目录的绝对路径" />
+        <NButton :disabled="manageBusy" @click="browseTaskDirectory('location')">
+          <template #icon><NIcon :component="FolderOpen" /></template>浏览目录
+        </NButton>
+      </div>
+      <span class="muted">只能浏览 NexusBridge 所在机器的目录，远程 qB 请手动填写保存路径。</span>
     </NSpace>
     <NAlert v-if="createdCategory && manageError" type="info" :bordered="false">
       分类已创建（{{ createdCategory }}），可从“已有分类”中选择后重试。
@@ -358,6 +373,22 @@ defineExpose({ open: openTaskManager });
 </template>
 
 <style scoped>
+.task-info,
+.path-field {
+  display: grid;
+  gap: 8px;
+}
+.task-info {
+  margin-bottom: 12px;
+  overflow-wrap: anywhere;
+}
+.task-info strong {
+  font-size: 16px;
+}
+.path-field {
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: center;
+}
 .task-list {
   max-height: min(62vh, 520px);
   overflow-y: auto;

@@ -26,9 +26,15 @@ const reasons = {
   unsupported_provider: '不支持迁移的来源或地址',
 };
 const usesTemplate = ['initialize', 'takeover', 'template'].includes(props.action);
-const destructive = ['delete', 'restore', 'rollback', 'exit'].includes(props.action);
+const confirmations: Partial<Record<MihomoAction, string>> = {
+  delete: '确认删除',
+  restore: '确认恢复原文件',
+  rollback: '确认回滚',
+  exit: '确认退出管理',
+};
 const source = ref<MihomoPlan['source']>('builtin');
 const custom = ref('');
+const fileInput = ref<HTMLInputElement>();
 const preview = ref<MihomoPreview>();
 const error = ref('');
 const busy = ref(false);
@@ -53,6 +59,17 @@ const migrations = computed(() => {
     type: preview.value?.providers?.find((p) => p.name === name)?.type,
   }));
 });
+const needsStatic = computed(() => issues.value.some((issue) => issue.reason === 'static_proxies'));
+const canPreview = computed(() => {
+  if (source.value === 'custom' && !custom.value.trim()) return false;
+  if (needsStatic.value && !keepStatic.value) return false;
+  return migrations.value.every((item) => {
+    const decision = decisions.value.get(item.name);
+    if (decision === 'discard') return true;
+    if (item.discardOnly || (item.needsReset && decision !== 'reset')) return false;
+    return !item.needsKind || kinds.value.has(item.name);
+  });
+});
 const choiceOptions = [
   { label: '按月', value: 'monthly' },
   { label: '定量', value: 'quota' },
@@ -70,7 +87,7 @@ async function invalidate() {
 }
 
 async function prepare() {
-  if (busy.value) return;
+  if (busy.value || !canPreview.value) return;
   busy.value = true;
   error.value = '';
   try {
@@ -198,7 +215,16 @@ onBeforeUnmount(() => {
           </NSpace>
         </NRadioGroup>
         <template v-if="source === 'custom'">
-          <input type="file" accept=".yaml,.yml" aria-label="导入 YAML 文件" :disabled="busy" @change="importFile" />
+          <input
+            ref="fileInput"
+            hidden
+            type="file"
+            accept=".yaml,.yml"
+            aria-label="导入 YAML 文件"
+            :disabled="busy"
+            @change="importFile"
+          />
+          <NButton secondary :disabled="busy" @click="fileInput?.click()">导入 YAML 文件</NButton>
           <NInput
             v-model:value="custom"
             type="textarea"
@@ -207,41 +233,36 @@ onBeforeUnmount(() => {
             placeholder="粘贴 YAML 模板，需含按月和定量两个 HTTP 样例"
           />
         </template>
-        <p class="muted">模板将生成代理组、分流规则和 DNS。预览不会写入文件，确认后才会应用。</p>
+        <p class="muted">模板将生成代理组、分流规则和 DNS。</p>
       </template>
       <NSpin v-if="busy && !preview" size="small" />
       <template v-if="preview">
         <div v-if="usesTemplate" class="muted">
           模板摘要 · {{ preview.template_sha256.slice(0, 12) }}
-          <template v-if="!issues.length">　{{ preview.groups }} 个分组 · {{ preview.rules }} 条规则</template>
+          <template v-if="!issues.length"> · {{ preview.groups }} 个分组 · {{ preview.rules }} 条规则</template>
         </div>
-        <div v-if="preview.preserved?.length"><strong>保留项</strong>　{{ preview.preserved.join('、') }}</div>
-        <div v-if="preview.replaced?.length"><strong>替换项</strong>　{{ preview.replaced.join('、') }}</div>
-        <div v-if="preview.changed?.length"><strong>变化字段</strong>　{{ preview.changed.join('、') }}</div>
+        <div v-if="preview.preserved?.length"><strong>保留项</strong> {{ preview.preserved.join('、') }}</div>
+        <div v-if="preview.replaced?.length"><strong>替换项</strong> {{ preview.replaced.join('、') }}</div>
+        <div v-if="preview.changed?.length"><strong>变化字段</strong> {{ preview.changed.join('、') }}</div>
         <div v-if="preview.providers">
-          <strong>{{ issues.length ? '当前订阅' : '应用后订阅' }}</strong
-          >　{{ preview.providers.map((p) => p.name).join('、') || '无' }}
+          <strong>{{ issues.length ? '当前订阅' : '应用后订阅' }}</strong>
+          {{ preview.providers.map((p) => p.name).join('、') || '无' }}
         </div>
-        <div v-if="preview.reset?.length">按模板重置　{{ preview.reset.join('、') }}</div>
-        <NAlert v-if="preview.discarded?.length" type="warning">将舍弃　{{ preview.discarded.join('、') }}</NAlert>
+        <div v-if="preview.reset?.length">按模板重置 {{ preview.reset.join('、') }}</div>
+        <NAlert v-if="preview.discarded?.length" type="warning">将舍弃 {{ preview.discarded.join('、') }}</NAlert>
         <NAlert v-if="preview.last_provider" type="warning"
           >这是最后一条订阅。失去全部节点来源的代理组将补入 REJECT，相关连接会被拒绝。</NAlert
         >
         <div v-if="preview.affected_groups?.length">
-          <strong>受影响分组</strong>　{{ preview.affected_groups.join('、') }}
+          <strong>受影响分组</strong> {{ preview.affected_groups.join('、') }}
         </div>
         <template v-if="issues.length">
           <NAlert type="warning">请处理不兼容项后重新预览。取消将保留原文件。</NAlert>
-          <NCheckbox
-            v-if="issues.some((i) => i.reason === 'static_proxies')"
-            v-model:checked="keepStatic"
-            :disabled="busy"
-            >保留现有静态节点</NCheckbox
-          >
+          <NCheckbox v-if="needsStatic" v-model:checked="keepStatic" :disabled="busy">保留现有静态节点</NCheckbox>
           <NSpace v-for="item in migrations" :key="item.name" vertical>
             <strong>{{ item.name }} · {{ item.type }} · {{ item.label }}</strong>
             <NSelect
-              v-if="item.needsKind && decisions.get(item.name) !== 'discard'"
+              v-if="item.needsKind && !item.discardOnly && decisions.get(item.name) !== 'discard'"
               :aria-label="item.name + ' 计费类型'"
               :disabled="busy"
               :options="choiceOptions"
@@ -274,29 +295,18 @@ onBeforeUnmount(() => {
       <NSpace justify="end">
         <NButton :disabled="busy" @click="back(true)">取消</NButton>
         <NButton v-if="usesTemplate && preview" :disabled="busy" @click="back(false)">重选模板</NButton>
-        <NButton
-          v-if="!preview?.token"
-          type="primary"
-          :loading="busy"
-          :disabled="source === 'custom' && !custom.trim()"
-          @click="prepare"
-          >{{ preview ? '重新预览' : '生成预览' }}</NButton
-        >
+        <NButton v-if="!preview?.token" type="primary" :loading="busy" :disabled="!canPreview" @click="prepare">{{
+          preview ? '重新预览' : '生成预览'
+        }}</NButton>
         <NButton
           v-else
-          :type="destructive ? 'error' : 'primary'"
+          :type="confirmations[action] ? 'error' : 'primary'"
           :loading="busy"
           :disabled="blocked && action !== 'exit'"
           @click="confirm"
-          >{{ action === 'delete' ? '确认删除' : '确认应用' }}</NButton
+          >{{ confirmations[action] ?? '确认应用' }}</NButton
         >
       </NSpace>
     </NSpace>
   </NModal>
 </template>
-
-<style scoped>
-input {
-  max-width: 100%;
-}
-</style>

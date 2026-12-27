@@ -98,6 +98,9 @@ func TestLocalQBWebUI(t *testing.T) {
 		"episode 1.mp4": video, "episode 2.mp4": video, "cover.png": catalogImage(t, 36),
 	})
 	collection.startSeed(t, client)
+	// 单视频样本还包含封面，另建只有一个文件的任务验证零确认删盘。
+	single := makeMediaPack(t, client, "Delete single", map[string][]byte{"one.png": catalogImage(t, 32)})
+	single.startSeed(t, client)
 	// 为文件页模拟另一个客户端移除任务，避免干扰视频目录和传输用例。
 	feedback := makePack(t, client, "Browser feedback", map[string]int{"first.txt": 1024, "second.txt": 2048})
 	feedback.startSeed(t, client)
@@ -173,7 +176,8 @@ func TestLocalQBWebUI(t *testing.T) {
 		"NB_TEST_MKV="+mkv, "NB_TEST_OTHER_MKV="+otherMKV, "NB_TEST_SUBTITLE="+sub,
 		"NB_TEST_PROXY="+proxyURL, "NB_TEST_APP="+server.URL, "NB_TEST_LIBRARY="+lib.ID,
 		"NB_TEST_VIDEO_HASH="+independent.hash, "NB_TEST_HASH="+pack.hash,
-		"NB_TEST_FEEDBACK_HASH="+feedback.hash,
+		"NB_TEST_COLLECTION_HASH="+collection.hash,
+		"NB_TEST_FEEDBACK_HASH="+feedback.hash, "NB_TEST_SINGLE_HASH="+single.hash,
 		"NB_TEST_RECOVERY_DIR="+seed.save, "NB_TEST_MANAGED_DIR="+client.save,
 	)
 	output, err := cmd.CombinedOutput()

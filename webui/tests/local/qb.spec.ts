@@ -1,7 +1,8 @@
 /** 在工程内临时实例上操作真实 qB 文件选择，不拦截任何 API 响应。 */
 import { test, expect, devices } from '@playwright/test';
 import { appendFile, mkdir, mkdtemp, readFile, rmdir, unlink, writeFile } from 'node:fs/promises';
-import { basename, join } from 'node:path';
+import { existsSync } from 'node:fs';
+import { basename, dirname, join } from 'node:path';
 
 test.beforeEach(async ({ request }) => {
   const fixture = await request.get('/_fixture');
@@ -32,21 +33,24 @@ test('站点工具栏在宽屏和窄屏均能完整显示，搜索可清空', as
 
 test('站点页 qB 进度筛选在刷新后保留，切换或重置时清除旧条件', async ({ page }) => {
   await page.goto('/media');
-  const menu = page.getByRole('menu', { name: 'qB 状态筛选' });
-  const trigger = page.getByRole('button', { name: /^qB\s*(全部|已完成|已添加|未添加)$/ });
-  await trigger.click();
-  await menu.getByText('已完成', { exact: true }).click();
+  const trigger = page.getByLabel('qB 状态筛选');
+  const choose = async (label: string) => {
+    await trigger.click();
+    await page.locator('.n-base-select-option').getByText(label, { exact: true }).click();
+  };
+  await choose('已添加 · 已完成');
   await expect(page).toHaveURL(
     ({ searchParams }) => searchParams.get('qb_task') === 'present' && searchParams.get('qb_progress') === 'complete',
   );
   await page.reload();
   await expect(trigger).toContainText('已完成');
-  await trigger.click();
-  await menu.getByText('未完成', { exact: true }).click();
+  await choose('已添加 · 未完成');
+  await expect(page).toHaveURL(/qb_task=present&qb_progress=incomplete/);
+  await choose('已添加（全部）');
   await expect(page).toHaveURL(/\/media\?qb_task=present$/);
-  await menu.getByText('未添加', { exact: true }).click();
+  await choose('未添加');
   await expect(page).toHaveURL(/\/media\?qb_task=absent$/);
-  await menu.getByRole('button', { name: '重置筛选' }).click();
+  await choose('qB 状态：全部');
   await expect(page).toHaveURL(/\/media$/);
   await expect(trigger).toContainText('全部');
 });
@@ -55,11 +59,11 @@ test('手机站点页不横向溢出，双列选择在刷新和切换屏宽后�
   await page.setViewportSize({ width: 320, height: 800 });
   await page.goto('/media');
   const card = page.locator('.media-item').first();
-  const settings = page.getByRole('button', { name: '打开媒体快捷设置' });
+  const settings = page.getByRole('button', { name: '展示设置' });
   await expect(card).toBeVisible();
   const singleWidth = await card.evaluate((el) => el.clientWidth);
   await settings.click();
-  await page.getByRole('button', { name: '小卡片 · 双列' }).click();
+  await page.getByText('小卡片 · 双列', { exact: true }).click();
   await expect.poll(() => card.evaluate((el) => el.clientWidth)).toBeLessThanOrEqual(singleWidth / 2);
   await page.reload();
   await expect(card).toBeVisible();
@@ -70,7 +74,7 @@ test('手机站点页不横向溢出，双列选择在刷新和切换屏宽后�
   await settings.click();
   await expect(page.getByText(/卡片最小宽度/)).toBeVisible();
   await page.setViewportSize({ width: 320, height: 800 });
-  await page.getByRole('button', { name: '大卡片 · 单列' }).click();
+  await page.getByText('大卡片 · 单列', { exact: true }).click();
   await expect.poll(() => card.evaluate((el) => el.clientWidth)).toBe(singleWidth);
 });
 
@@ -110,7 +114,15 @@ test('文件页收藏跨刷新保留，可从快捷栏与目录选择器直达�
   await input.press('Enter');
   const video = page.getByTestId('file-entry-sample video.mp4');
   await expect(video).toBeVisible();
-  await expect(video.getByRole('link', { name: '播放' })).not.toHaveAttribute('disabled');
+  const play = video.getByRole('link', { name: '播放' });
+  await expect(play).toBeEnabled();
+  const href = new URL((await play.getAttribute('href'))!, page.url());
+  expect(href.pathname).toBe('/play/file');
+  expect(Object.fromEntries(href.searchParams)).toEqual({
+    path: join(path, 'sample video.mp4'),
+    from: 'files',
+    dir: path,
+  });
   await page.getByRole('button', { name: '收藏当前目录', exact: true }).click();
   const shortcut = bar.getByRole('button', { name: 'Browser only' });
   await expect(shortcut).toHaveAttribute('title', path);
@@ -221,7 +233,7 @@ test('文件页按名称和归属组合筛选，排序保持目录优先，刷�
   }
 });
 
-test('文件页多任务可在弹窗内滚到底部，说明支持悬停与键盘', async ({ page }) => {
+test('文件页多任务可在弹窗内滚到底部，说明支持点击与键盘', async ({ page }) => {
   const path = process.env.NB_TEST_MANAGED_DIR!;
   await page.setViewportSize({ width: 1280, height: 800 });
   await page.goto('/files?path=' + encodeURIComponent(path));
@@ -233,9 +245,8 @@ test('文件页多任务可在弹窗内滚到底部，说明支持悬停与键�
     .click();
   const tasks = page.getByRole('dialog').filter({ hasText: '关联 qB 任务' });
   const hint = tasks.getByRole('button', { name: '任务关联与操作范围说明' });
-  const text = page.getByText(/移动和删除会影响整个任务/);
-  await hint.hover();
-  await expect(text).toBeInViewport();
+  const text = page.getByText(/目录会列出其下关联的所有 qB 任务/);
+  await expect(hint).toHaveAttribute('aria-expanded', 'false');
   await hint.click();
   await page.mouse.move(0, 0);
   await expect(text).toBeInViewport();
@@ -244,6 +255,8 @@ test('文件页多任务可在弹窗内滚到底部，说明支持悬停与键�
   await hint.press('Enter');
   await expect(text).toBeInViewport();
   await hint.press('Escape');
+  await expect(text).toBeHidden();
+  await expect(tasks).toBeVisible();
   const list = tasks.locator('.task-list');
   await expect(list).toBeInViewport({ ratio: 1 });
   expect(await list.evaluate((el) => el.scrollHeight > el.clientHeight)).toBe(true);
@@ -259,14 +272,17 @@ test('文件页从扫描进入单项恢复，取消后直接打开时清除旧�
   await expect(entry.getByText('未关联')).toBeVisible();
   await expect(page.getByText(/Torrent 大小索引/)).toHaveCount(0);
   await page.getByRole('button', { name: '扫描丢失任务' }).click();
-  await expect(page.getByRole('dialog').getByText(/Torrent 大小索引 1\/1/)).toBeVisible();
   await expect(page.getByTestId('recover-scan-batch')).toHaveText('自动恢复 1 项');
-  await page.getByRole('button', { name: /Local browser.*matched/ }).click();
+  await expect(page.getByRole('dialog').getByText(/Torrent 大小索引/)).toHaveCount(0);
+  await page.getByRole('button', { name: /Local browser.*已匹配/ }).click();
   const confirm = page.getByTestId('confirm-recovery');
   await expect(confirm).toBeEnabled();
-  await expect(page.getByText(/test-site\/1 · 3 文件/)).toBeVisible();
+  await expect(page.getByText(/Test Site\/1 · 3 个文件/)).toBeVisible();
   await page.getByRole('button', { name: '取消' }).click();
   await expect(confirm).toBeHidden();
+  const scan = page.getByRole('dialog').filter({ hasText: '扫描可能丢失的任务' });
+  await scan.getByRole('button', { name: 'close' }).click();
+  await expect(scan).toBeHidden();
 
   const more = entry.getByRole('button', { name: '更多操作' });
   await more.press('Enter');
@@ -283,7 +299,7 @@ test('文件页从扫描进入单项恢复，取消后直接打开时清除旧�
   await expect(confirm).toBeEnabled();
   await page.getByText('直接 torrent URL', { exact: true }).click();
   await expect(confirm).toBeDisabled();
-  await expect(page.getByText(/可恢复候选|test-site\/1 · 3 文件/)).toHaveCount(0);
+  await expect(page.getByText(/可恢复候选|Test Site\/1 · 3 个文件/)).toHaveCount(0);
   await page.getByText('仅本地数据库', { exact: true }).click();
   await expect(confirm).toBeDisabled();
   await page.getByRole('button', { name: '取消' }).click();
@@ -355,10 +371,11 @@ test('批量恢复绑定哈希，人工处置完成前锁定扫描', async ({ pa
   const batch = page.waitForRequest('**/api/qb/recovery/batch');
   const refresh = page.waitForRequest('**/api/files/browse');
   await page.getByTestId('recover-scan-batch').click();
+  await page.getByRole('button', { name: '确认恢复', exact: true }).click();
   expect((await batch).postDataJSON().items[0].expected_info_hash).toBe(process.env.NB_TEST_HASH);
   expect((await refresh).postDataJSON()).toEqual({ path: root, qb_mode: 'cached' });
   const dialog = page.getByRole('dialog');
-  await expect(dialog.getByText('needs_attention')).toBeVisible();
+  await expect(dialog.getByText('需处理', { exact: true })).toBeVisible();
   let resume!: () => void;
   const gate = new Promise<void>((resolve) => (resume = resolve));
   await page.route('**/api/qb/recovery/*/action', async (route) => {
@@ -428,7 +445,10 @@ test('任务被移除后，重开清除删除错误，分类创建和应用结�
   await page.getByText('仅删除任务，保留文件', { exact: true }).click();
   const missing = /qBittorrent torrent not found/;
   await expect(tasks.getByText(missing)).toBeVisible();
-  await tasks.getByRole('button', { name: 'close' }).click();
+  await tasks
+    .getByRole('heading', { name: /关联 qB 任务/ })
+    .getByRole('button', { name: 'close' })
+    .click();
   await expect(tasks).toBeHidden();
   await openTasks();
   await expect.soft(tasks.getByText(missing)).toHaveCount(0);
@@ -459,7 +479,7 @@ test('预览和管理下载文件，返回站点页时立即请求 qB 状态', a
   await expect(page.locator('.download-modal strong').filter({ hasText: 'Local browser' })).toBeVisible();
   await expect(page.locator('.download-modal textarea')).toHaveCount(0);
   await page.getByRole('button', { name: '仅视频', exact: true }).click();
-  await page.getByRole('checkbox', { name: 'intro.mp4', exact: true }).click();
+  await page.getByRole('checkbox', { name: /^intro\.mp4\b/ }).click();
   await expect(page.getByText('已选择下载 1 / 3', { exact: false })).toBeVisible();
   await page.getByText('添加后保持暂停', { exact: true }).click();
   await page.getByRole('button', { name: '发送到 qBittorrent' }).click();
@@ -467,17 +487,20 @@ test('预览和管理下载文件，返回站点页时立即请求 qB 状态', a
   const details = page.locator('.media-metrics').getByRole('button');
   const remove = page.getByRole('button', { name: '选择删除方式' });
   await expect(remove).toBeHidden();
-  await details.hover();
-  await expect(page.getByText(/^评论 /)).toBeVisible();
-  await expect(remove).toBeHidden();
+  await expect(details).toHaveAccessibleName('详情');
+  await expect(details).toHaveAttribute('aria-expanded', 'false');
   await details.click();
+  await expect(details).toHaveAccessibleName('收起');
+  await expect(details).toHaveAttribute('aria-expanded', 'true');
+  await expect(page.getByText(/^评论 /)).toBeVisible();
   await expect(remove).toBeVisible();
   await details.press('Enter');
+  await expect(details).toHaveAttribute('aria-expanded', 'false');
   await expect(remove).toBeHidden();
   await expect(page.getByText(/^评论 /)).toBeHidden();
   await page.getByRole('button', { name: '管理文件' }).click();
-  const intro = page.getByRole('checkbox', { name: /intro\.mp4$/ });
-  const main = page.getByRole('checkbox', { name: /main\.mp4$/ });
+  const intro = page.getByRole('checkbox', { name: /intro\.mp4\b/ });
+  const main = page.getByRole('checkbox', { name: /main\.mp4\b/ });
   await expect(main).toBeChecked();
   await expect(intro).not.toBeChecked();
   await page.getByText('删除本地文件', { exact: true }).click();
@@ -485,7 +508,7 @@ test('预览和管理下载文件，返回站点页时立即请求 qB 状态', a
   await expect(main).toBeDisabled();
   await page.getByText('下载选择', { exact: true }).click();
   await expect(main).toBeChecked();
-  await page.getByRole('checkbox', { name: /caption\.srt$/ }).click();
+  await page.getByRole('checkbox', { name: /caption\.srt\b/ }).click();
   await page.getByRole('button', { name: /应用下载选择/ }).click();
   await expect(page.getByText(/下载选择已保存/)).toBeVisible();
   await page.getByRole('button', { name: '关闭', exact: true }).last().click();
@@ -577,12 +600,12 @@ test('Mihomo 实例预览、接管、订阅维护与异常反馈', async ({ page
   await button('确认删除').click();
   await expect(page.getByText('暂无订阅')).toBeVisible();
   await button('回滚上一版').click();
-  await button('确认应用').click();
+  await button('确认回滚').click();
   await expect(page.getByText('定量・Demo', { exact: true })).toBeVisible();
 
   await button('管理实例').click();
   await button('退出管理').click();
-  await button('确认应用').click();
+  await button('确认退出管理').click();
   await button('使用模板接管').click();
   await button('生成预览').click();
   await expect(page.getByText(/应用后订阅.*定量・Demo/)).toBeVisible();
@@ -598,7 +621,9 @@ test('Mihomo 实例预览、接管、订阅维护与异常反馈', async ({ page
   await expect(panel).toHaveAttribute('href', controller + '/ui/');
   await expect(panel).toHaveAttribute('target', '_blank');
   await button('重载并核实').click();
-  await expect(page.getByText('运行中', { exact: true })).toBeVisible();
+  await expect(page.getByText('已核实运行状态')).toBeVisible();
+  await expect(button('重载并核实')).toHaveCount(0);
+  await expect(page.getByRole('alert').filter({ hasText: '运行中' })).toHaveCount(0);
   await button('更新节点').click();
   await expect(page.getByText(/定量 · 2 个节点/)).toBeVisible();
   await button('添加订阅').click();
@@ -616,7 +641,6 @@ test('Mihomo 实例预览、接管、订阅维护与异常反馈', async ({ page
 
   // 同一个运行内核也可单独登记为只读连接，不能继承另一个实例的本地写权限。
   const panelURL = new URL('/api/health', page.url()).href;
-  await button('管理实例').click();
   await button('新建实例').click();
   await page.getByPlaceholder('实例名称').fill('仅连接控制器');
   await host.fill(controller);
@@ -664,7 +688,6 @@ test('Mihomo 多实例切换、迁移决定和外部修改保护', async ({ page
   });
   expect(remote.status()).toBe(201);
   await page.goto('/settings/mihomo');
-  await button('管理实例').click();
   await button('新建实例').click();
   await page.getByPlaceholder('实例名称').fill('本地迁移');
   await page.getByLabel('本地启动文件路径').fill(file);
@@ -708,13 +731,13 @@ test('Mihomo 多实例切换、迁移决定和外部修改保护', async ({ page
   expect(upgraded.includes('example.com/monthly-subscription')).toBe(false);
   await appendFile(file, '\nsecret: external-test-private\n');
   await button('刷新实例状态').click();
-  await expect(page.getByText('配置已被外部修改')).toBeVisible();
+  await expect(page.getByText(/配置已被外部修改/)).toBeVisible();
   await expect(page.getByText(/变化字段.*secret/)).toBeVisible();
   await expect(page.getByText(/external-test-private/)).toHaveCount(0);
   await expect(button('改地址')).toBeDisabled();
   await expect(button('重新预览并接管')).toBeVisible();
   await button('保留外部配置并退出管理').click();
-  await button('确认应用').click();
+  await button('确认退出管理').click();
   await expect(button('使用模板接管')).toBeVisible();
   expect(await readFile(file, 'utf8')).toContain('secret: external-test-private');
   await page.locator('.instance-select').click();
@@ -851,7 +874,9 @@ test('MKV 兼容音频实际输出，暂停和跨片段定位时字幕跟随视�
   const subtitle = page.locator('.art-subtitle');
   await expect(subtitle).toContainText('Opening');
   const details = page.locator('.playback-description');
-  await expect(details).toContainText('未指定外挂字幕');
+  await expect(details.getByRole('button', { name: '选择字幕' })).toBeVisible();
+  await expect(details).not.toContainText('外挂字幕 ·');
+  await expect(details.getByRole('button', { name: '移除关联' })).toHaveCount(0);
   await expect(details).not.toContainText('MKV 内嵌');
   await expect(details).not.toContainText('字幕 · 3');
   await video.evaluate((v: HTMLVideoElement) => {
@@ -923,7 +948,9 @@ test('MKV 兼容音频实际输出，暂停和跨片段定位时字幕跟随视�
   await expect(details).toContainText('外挂字幕 · test.srt');
   await expect(details).not.toContainText('MKV 内嵌');
   await details.getByRole('button', { name: '移除关联' }).click();
-  await expect(details).toContainText('未指定外挂字幕');
+  await expect(details.getByRole('button', { name: '选择字幕' })).toBeVisible();
+  await expect(details).not.toContainText('外挂字幕 ·');
+  await expect(details.getByRole('button', { name: '移除关联' })).toHaveCount(0);
 });
 
 test('手机原生及网页全屏返回时保留播放页', async ({ browser, baseURL }) => {
@@ -1012,4 +1039,247 @@ test('MKV 首次按浏览器语言选轨，手选和关闭在重载后保留且�
       await page.close();
     }
   }
+});
+
+test('跨任务返回会关闭旧删除确认，迟到的删除响应不能覆盖新页面', async ({ page, request }) => {
+  const hash = process.env.NB_TEST_COLLECTION_HASH!;
+  const other = process.env.NB_TEST_SINGLE_HASH!;
+  const endpoint = '/api/qb/torrents/' + hash;
+  await page.goto('/play/qb/' + other);
+  await page.getByText('浏览', { exact: true }).click();
+  const directory = page.locator('[data-list="files"]');
+  await directory.getByText('上一个目录').click();
+  await directory.getByText('Browser collection', { exact: true }).click();
+  await directory.getByText('episode 1.mp4', { exact: true }).click();
+  await expect(page).toHaveURL(new RegExp('/play/qb/' + hash));
+  const open = async () => {
+    await page.getByRole('button', { name: '选择删除方式' }).click();
+    await page.getByText('删除整个任务和全部文件', { exact: true }).click();
+    await expect(page.getByText('删除整个 qB 任务和文件？')).toBeVisible();
+  };
+  await open();
+  await page.goBack();
+  await expect(page.getByText('删除整个 qB 任务和文件？')).toBeHidden();
+  await expect(page.getByText('qB 任务 · ' + other)).toBeVisible();
+  expect((await request.get(endpoint + '/files')).ok()).toBe(true);
+  await page.goForward();
+  await expect(page.getByText('qB 任务 · ' + hash)).toBeVisible();
+  await open();
+  let resume!: () => void;
+  const gate = new Promise<void>((resolve) => (resume = resolve));
+  await page.route('**' + endpoint, async (route) => {
+    if (route.request().method() === 'DELETE') await gate;
+    await route.continue();
+  });
+  const sent = page.waitForRequest((r) => r.url().endsWith(endpoint) && r.method() === 'DELETE');
+  const done = page.waitForResponse((r) => r.url().endsWith(endpoint) && r.request().method() === 'DELETE');
+  try {
+    await page.getByRole('button', { name: '永久删除' }).click();
+    await sent;
+    await page.goBack();
+    await expect(page.getByText('qB 任务 · ' + other)).toBeVisible();
+  } finally {
+    resume();
+  }
+  expect((await done).ok()).toBe(true);
+  await expect.poll(async () => (await request.get(endpoint + '/files')).status()).toBe(400);
+  await expect(page.getByRole('button', { name: '删除任务和文件', exact: true })).toBeEnabled();
+  await expect(page.getByText('qB 任务 · ' + other)).toBeVisible();
+  await expect(page.getByText('qB 任务已删除')).toHaveCount(0);
+});
+
+test('替换同名外挂字幕时保留播放器、暂停状态和位置', async ({ page }) => {
+  const path = process.env.NB_TEST_OTHER_MKV!;
+  const sub = join(dirname(path), 'replace.srt');
+  await page.goto('/play/file?path=' + encodeURIComponent(path));
+  const video = page.locator('video').first();
+  await page.locator('.playback-description h1').click();
+  await video.evaluate((v: HTMLVideoElement) => v.play());
+  await video.evaluate((v: HTMLVideoElement) => {
+    v.pause();
+    v.currentTime = 2;
+  });
+  await expect(page.locator('.art-subtitle')).toContainText('Opening');
+  const original = await video.elementHandle();
+  for (const text of ['First version', 'Second version']) {
+    await writeFile(sub, '1\n00:00:00,000 --> 00:00:10,000\n' + text + '\n');
+    await page.getByRole('button', { name: text === 'First version' ? '选择字幕' : '更换字幕' }).click();
+    const picker = page.getByRole('dialog');
+    await picker.getByText('replace.srt', { exact: true }).click();
+    await picker.getByRole('button', { name: '选择文件' }).click();
+    await expect(page.locator('.art-subtitle')).toContainText(text);
+    const state = await original!.evaluate((v: HTMLVideoElement) => ({
+      connected: v.isConnected,
+      paused: v.paused,
+      position: v.currentTime,
+    }));
+    expect(state.connected).toBe(true);
+    expect(state.paused).toBe(true);
+    expect(state.position).toBeCloseTo(2, 1);
+  }
+  await page.getByRole('button', { name: '移除关联' }).click();
+  await expect(page.getByRole('button', { name: '选择字幕' })).toBeVisible();
+});
+
+test('单文件 qB 删除任务和文件零确认直删，文件深链接规范化后保留原目录', async ({ page, request }) => {
+  const hash = process.env.NB_TEST_SINGLE_HASH!;
+  const endpoint = '/api/qb/torrents/' + hash;
+  const dir = join(process.env.NB_TEST_MANAGED_DIR!, 'Delete single');
+  const file = join(dir, 'one.png');
+  expect((await (await request.get(endpoint + '/files')).json()).files).toHaveLength(1);
+  expect(existsSync(file)).toBe(true);
+  await page.goto('/play/file?path=' + encodeURIComponent(file));
+  await expect(page).toHaveURL(
+    ({ pathname, searchParams }) =>
+      pathname === '/play/qb/' + hash && searchParams.get('from') === 'files' && searchParams.get('dir') === dir,
+  );
+  const link = page.getByRole('link', { name: '返回文件' });
+  await expect(link).toBeVisible();
+  expect(new URL((await link.getAttribute('href'))!, page.url()).searchParams.get('path')).toBe(dir);
+  const dialogs: string[] = [];
+  page.on('dialog', async (dialog) => {
+    dialogs.push(dialog.message());
+    await dialog.dismiss();
+  });
+  const deleted = page.waitForRequest((r) => r.method() === 'DELETE' && r.url().endsWith(endpoint));
+  await page.getByRole('button', { name: '删除任务和文件', exact: true }).click();
+  await expect(page.getByRole('dialog')).toHaveCount(0);
+  expect((await deleted).postDataJSON()).toEqual({ delete_files: true });
+  await expect(page.getByText('qB 任务已删除')).toBeVisible();
+  expect(dialogs).toEqual([]);
+  await expect.poll(() => existsSync(file)).toBe(false);
+  await page.getByRole('button', { name: '返回文件' }).click();
+  await expect(page).toHaveURL(
+    ({ pathname, searchParams }) => pathname === '/files' && searchParams.get('path') === dir,
+  );
+});
+
+test('多文件 qB 删除任务和文件须确认，取消保留任务和文件，确认才删盘', async ({ page, request }) => {
+  const endpoint = '/api/qb/torrents/' + process.env.NB_TEST_VIDEO_HASH;
+  const dir = process.env.NB_TEST_MANAGED_DIR!;
+  const files = ['sample video.mp4', 'cover.png'].map((name) => join(dir, 'Browser only', name));
+  const deletes: string[] = [];
+  page.on('request', (r) => {
+    if (r.method() === 'DELETE') deletes.push(new URL(r.url()).pathname);
+  });
+  await page.goto('/files?path=' + encodeURIComponent(dir));
+  await page
+    .getByTestId('file-entry-Browser only')
+    .getByRole('button', { name: /目录包含/ })
+    .click();
+  const remove = page.getByRole('button', { name: '删除任务和文件', exact: true });
+  const modal = page.getByRole('dialog').filter({ hasText: '删除整个 qB 任务和文件？' });
+  await remove.click();
+  await expect(modal).toBeVisible();
+  await modal.getByRole('button', { name: '取消' }).click();
+  await expect(modal).toBeHidden();
+  expect((await (await request.get(endpoint + '/files')).json()).files).toHaveLength(2);
+  expect(files.every((file) => existsSync(file))).toBe(true);
+  await remove.click();
+  await expect(modal).toBeVisible();
+  expect(deletes).toEqual([]);
+  const deleted = page.waitForResponse((r) => r.request().method() === 'DELETE' && r.url().endsWith(endpoint));
+  await modal.getByRole('button', { name: '永久删除' }).click();
+  const response = await deleted;
+  expect(response.ok()).toBe(true);
+  expect(response.request().postDataJSON()).toEqual({ delete_files: true });
+  expect(deletes).toEqual([endpoint]);
+  await expect.poll(() => files.some((file) => existsSync(file))).toBe(false);
+  await expect.poll(async () => (await request.get(endpoint + '/files')).status()).toBe(400);
+});
+
+test('立即同步 qB 保留标签与其他设置页的未保存草稿', async ({ page }) => {
+  await page.goto('/settings/network');
+  await page.getByText('手动代理', { exact: true }).click();
+  const proxy = page.getByPlaceholder(/http:.*7890/);
+  await proxy.fill('http://127.0.0.1:61234');
+  await page.getByRole('link', { name: 'qBittorrent', exact: true }).click();
+  const tags = page.getByPlaceholder('多个标签用英文逗号分隔');
+  await tags.fill('unsaved, draft');
+  await page.getByRole('button', { name: '立即同步' }).click();
+  await expect(page.getByText(/qB 同步：匹配/)).toBeVisible();
+  await expect(tags).toHaveValue('unsaved, draft');
+  await page.getByRole('link', { name: '网络代理', exact: true }).click();
+  await expect(proxy).toHaveValue('http://127.0.0.1:61234');
+});
+
+test('保存子库期间锁定编辑器，保存后父库立即排除子库视频且不发起重扫', async ({ page, request }) => {
+  const dir = await mkdtemp(join(process.env.NB_TEST_ROOT!, 'parent-'));
+  const child = join(dir, 'child');
+  await mkdir(child);
+  await writeFile(join(child, 'nested.mp4'), 'test');
+  const parent = await request.post('/api/media-libraries', {
+    data: { name: 'Parent example', kind: 'collection', directories: [dir] },
+  });
+  expect(parent.ok()).toBe(true);
+  const { id } = await parent.json();
+  await page.goto('/libraries/' + id);
+  const rows = page.locator('.library-entry-copy strong');
+  await expect(rows).toHaveText(['nested.mp4']);
+  const scans: string[] = [];
+  page.on('request', (r) => {
+    if (r.url().endsWith('/scan')) scans.push(r.url());
+  });
+  await page.getByRole('button', { name: '新增下级' }).click();
+  const dialog = page.getByRole('dialog');
+  const name = dialog.getByPlaceholder(/例如：视频/);
+  await name.fill('Child example');
+  await dialog.getByPlaceholder('本机绝对目录路径').fill(child);
+  let resume!: () => void;
+  const gate = new Promise<void>((resolve) => (resume = resolve));
+  await page.route('**/api/media-libraries', async (route) => {
+    if (route.request().method() === 'POST') await gate;
+    await route.continue();
+  });
+  try {
+    await dialog.getByRole('button', { name: '保存' }).click();
+    await expect(name).toBeDisabled();
+    await expect(dialog.getByRole('button', { name: '取消' })).toBeDisabled();
+    await expect(dialog.getByRole('button', { name: 'close' })).toHaveCount(0);
+    await page.keyboard.press('Escape');
+    await page.mouse.click(5, 5);
+    await expect(dialog).toBeVisible();
+  } finally {
+    resume();
+  }
+  await expect(dialog).toBeHidden();
+  await expect(rows).toHaveText(['Child example']);
+  await expect(page.locator('.panel-title small')).toHaveText('1');
+  expect(scans).toEqual([]);
+});
+
+test('ASS 渲染 Worker 加载失败时降级到同轨 WebVTT', async ({ page }) => {
+  const path = process.env.NB_TEST_OTHER_MKV!;
+  const sub = join(dirname(path), 'fallback.ass');
+  await writeFile(
+    sub,
+    [
+      '[Script Info]',
+      'ScriptType: v4.00+',
+      'PlayResX: 320',
+      'PlayResY: 180',
+      '',
+      '[Events]',
+      'Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text',
+      'Dialogue: 0,0:00:00.00,0:00:16.00,Default,,0,0,0,,Fallback caption',
+      '',
+    ].join('\n'),
+  );
+  await page.goto('/play/file?path=' + encodeURIComponent(path));
+  await expect(page.locator('video')).toBeVisible();
+  // 只注入静态资源加载故障，字幕响应全部来自真实后端。
+  let workerFailed = false;
+  await page.route('**/assets/worker-*.js', async (route) => {
+    workerFailed = true;
+    await route.abort();
+  });
+  await page.getByRole('button', { name: '选择字幕' }).click();
+  const picker = page.getByRole('dialog');
+  await picker.getByText('fallback.ass', { exact: true }).click();
+  const rich = page.waitForResponse((r) => r.url().includes('/external-subtitle?') && r.url().includes('format=ass'));
+  await picker.getByRole('button', { name: '选择文件' }).click();
+  expect((await rich).ok()).toBe(true);
+  await expect(page.locator('.art-subtitle')).toContainText('Fallback caption');
+  expect(workerFailed).toBe(true);
+  await expect(page.locator('canvas.JASSUB')).toHaveCount(0);
 });

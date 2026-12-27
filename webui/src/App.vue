@@ -7,6 +7,7 @@ import {
   ExternalLink,
   Film,
   FolderOpen,
+  Globe,
   KeyRound,
   Network,
   RefreshCw,
@@ -14,6 +15,7 @@ import {
   Settings,
   ShieldCheck,
 } from '@lucide/vue';
+import { resolvePlaybackReturn } from './utils/playbackReturn';
 import { computed, onMounted, ref, useTemplateRef, watch } from 'vue';
 import {
   createDiscreteApi,
@@ -37,9 +39,9 @@ import TorrentDownloadDialog from './views/media/TorrentDownloadDialog.vue';
 import { useQBStatusPolling } from './composables/useQBStatusPolling';
 import { useSiteFetchJobs } from './composables/useSiteFetchJobs';
 import { createDefaultQBittorrentConfig, resolveQBWebUIURL } from './config/qbittorrent';
+import { resolveSiteName } from './utils/labels';
 import { isWailsDesktop, openExternalURL } from './utils/runtime';
 import type {
-  Health,
   FetchSettings,
   NetworkConfig,
   QBittorrentConfig,
@@ -81,10 +83,12 @@ const navItems: Array<{ key: PageKey; label: string; icon: typeof CloudDownload;
   { key: 'settings', label: '设置', icon: Settings, to: '/settings/sites' },
 ];
 
+const desktopNavItems = navItems.filter((item) => item.key !== 'settings');
+
 const settingsItems: Array<{ key: SettingsPageKey; label: string; icon: typeof KeyRound; to: string }> = [
   { key: 'sites', label: '站点设置', icon: KeyRound, to: '/settings/sites' },
   { key: 'media-libraries', label: '媒体库设置', icon: Film, to: '/settings/media-libraries' },
-  { key: 'network', label: '网络代理', icon: Network, to: '/settings/network' },
+  { key: 'network', label: '网络代理', icon: Globe, to: '/settings/network' },
   { key: 'qbittorrent', label: 'qBittorrent', icon: Database, to: '/settings/qbittorrent' },
   { key: 'mihomo', label: 'Mihomo', icon: Network, to: '/settings/mihomo' },
 ];
@@ -92,7 +96,6 @@ const settingsItems: Array<{ key: SettingsPageKey; label: string; icon: typeof K
 const route = useRoute();
 const session = ref<Session | null>(null);
 const loggedIn = ref(false);
-const health = ref<Health | null>(null);
 const sites = ref<Site[]>([]);
 const torrents = ref<Torrent[]>([]);
 const torrentTotal = ref(0);
@@ -116,7 +119,9 @@ const downloadDialog = useTemplateRef('downloadDialog');
 const loading = ref(true);
 const qbSyncing = ref(false);
 const qbActioning = ref('');
-const message = ref('');
+const qbSaving = ref(false);
+const networkSaving = ref(false);
+const fetchSettingsSaving = ref(false);
 const username = ref('');
 const password = ref('');
 const { message: floatingMessage } = createDiscreteApi(['message']);
@@ -138,12 +143,9 @@ const showLogin = computed(() => session.value?.requires_login && !loggedIn.valu
 const activePage = computed(() => route.meta.page as PageKey | 'playback' | 'not-found');
 const activeSettingsPage = computed(() => route.meta.settingsPage as SettingsPageKey | undefined);
 const currentTitle = computed(() => (typeof route.meta.title === 'string' ? route.meta.title : 'NexusBridge'));
-const playbackReturn = computed(() => {
-  if (route.query.from === 'videos') return { path: '/videos', label: '返回全部视频' };
-  if (route.name === 'playback-series') return { path: '/libraries', label: '返回媒体库' };
-  return { path: '/media', label: '返回站点' };
-});
 const isPlaybackLayout = computed(() => route.meta.layout === 'playback');
+
+const playbackReturn = computed(() => resolvePlaybackReturn(route));
 
 /** 为当前路由组件提供所需状态，避免页面组件接管全局状态。 */
 const currentViewProps = computed<Record<string, unknown>>(() => {
@@ -159,7 +161,7 @@ const currentViewProps = computed<Record<string, unknown>>(() => {
         qbStatusReady: qbStatusReady.value,
       };
     case 'videos':
-      return { revision: videosRevision.value };
+      return { revision: videosRevision.value, sites: sites.value };
     case 'files':
       return { sites: sites.value };
     case 'settings-sites':
@@ -170,15 +172,18 @@ const currentViewProps = computed<Record<string, unknown>>(() => {
         actions: siteActions.value,
         fetchSettings: fetchSettings.value,
         fetchJobs: fetchJobs.value,
+        savingFetchSettings: fetchSettingsSaving.value,
       };
     case 'settings-network':
-      return { config: networkConfig.value };
+      return { config: networkConfig.value, saving: networkSaving.value };
     case 'settings-qbittorrent':
       return {
         config: qbConfig.value,
         tagsText: qbTagsText.value,
         connected: qbConnected.value,
         polling: qbPolling.value,
+        syncing: qbSyncing.value,
+        saving: qbSaving.value,
       };
     default:
       return {};
@@ -193,8 +198,12 @@ const currentViewListeners = computed((): Record<string, CallableFunction> => {
         download: (torrent: Torrent) => downloadDialog.value?.open(torrent),
         controlQb: controlTorrentQB,
         queryChange: handleMediaQueryChange,
+        message: setMessage,
       };
     case 'files':
+    case 'libraries':
+    case 'library-detail':
+    case 'settings-media-libraries':
     case 'settings-mihomo':
       return { message: setMessage };
     case 'settings-sites':
@@ -303,15 +312,26 @@ const {
   applyResult: applyQBPollResult,
 });
 
-watch(message, (value) => {
-  if (!value) return;
-  floatingMessage.info(value, { duration: 3200, closable: true });
-  message.value = '';
-});
+type MessageType = 'info' | 'success' | 'warning' | 'error';
 
-/** 更新跨页面提示消息。 */
-function setMessage(value: string) {
-  message.value = value;
+function notify(text: string, type: MessageType = 'info') {
+  if (text) floatingMessage[type](text, { duration: 3200, closable: true });
+}
+
+function notifyError(title: string, error: unknown) {
+  let detail = error instanceof Error ? error.message : '';
+  if (detail === 'invalid credentials') detail = '用户名或密码错误';
+  if (detail === 'Failed to fetch') detail = '无法连接服务，请检查网络';
+  notify(detail ? `${title}：${detail}` : title, 'error');
+}
+
+/** 兼容仅发送文本的旧组件，显式级别优先。 */
+function setMessage(text: string, type?: MessageType) {
+  if (type) return notify(text, type);
+  if (/失败(?! 0)|错误|异常|无法|failed|error/i.test(text)) return notify(text, 'error');
+  if (/请先|请重新|已存在|需处理 [1-9]/.test(text)) return notify(text, 'warning');
+  if (/已|成功|完成/.test(text)) return notify(text, 'success');
+  notify(text);
 }
 
 /** 更新 qB 标签文本。 */
@@ -353,16 +373,12 @@ function browserTimeZone(): string {
   }
 }
 
-/** 刷新后端健康状态、设置和数据库快照。 */
-async function refresh(clearMessage = true) {
+/** 刷新设置和数据库快照。 */
+async function refresh() {
   const pageVersion = torrentPageRequestVersion;
   loading.value = true;
-  if (clearMessage) {
-    message.value = '';
-  }
   try {
-    const [healthData, siteData, torrentData, fetchSettingsData, fetchJobData] = await Promise.all([
-      api.health(),
+    const [siteData, torrentData, fetchSettingsData, fetchJobData] = await Promise.all([
       api.sites(),
       activePage.value === 'media' ? api.torrents(mediaQuery.value) : undefined,
       api.getFetchSettings(),
@@ -371,7 +387,6 @@ async function refresh(clearMessage = true) {
     const attendanceRequest = Promise.allSettled(siteData.map((site) => api.getSiteAttendance(site.id)));
     const [qbData, networkData] = await Promise.all([api.getQBittorrent(), api.getNetwork()]);
     const attendanceResults = await attendanceRequest;
-    health.value = healthData;
     sites.value = siteData;
     for (const site of siteData) {
       if (!siteCredentials.value[site.id]) {
@@ -411,7 +426,7 @@ async function refresh(clearMessage = true) {
     networkConfig.value = networkData;
     if (activePage.value === 'media') void triggerMediaFetch(mediaQuery.value.site_id);
   } catch (error) {
-    message.value = error instanceof Error ? error.message : 'Failed to load dashboard data';
+    notifyError('加载应用数据失败', error);
   } finally {
     loading.value = false;
   }
@@ -447,7 +462,7 @@ async function loadTorrentPage(query: TorrentPageQuery = mediaQuery.value) {
     torrentTotal.value = result.total;
   } catch (error) {
     if (requestVersion !== torrentPageRequestVersion) return;
-    message.value = error instanceof Error ? error.message : '媒体列表加载失败';
+    notifyError('媒体列表加载失败', error);
   } finally {
     if (requestVersion === torrentPageRequestVersion) loading.value = false;
   }
@@ -458,8 +473,11 @@ const { merge: mergeFetchJobs, monitor: monitorFetchJob } = useSiteFetchJobs({
   onSettled: (siteID, job) => {
     if (!fetchingSites.value.delete(siteID) || activePage.value !== 'media') return;
     if (!job || job.status !== 'completed') {
-      const name = sites.value.find((site) => site.id === siteID)?.name ?? siteID;
-      floatingMessage.warning(name + (job ? ' 抓取异常，请查看扫描记录' : ' 无法获取扫描状态'));
+      const name = resolveSiteName(siteID, sites.value);
+      notify(
+        name + (job ? ' 抓取异常，请查看扫描记录' : ' 无法获取扫描状态'),
+        job?.status === 'failed' ? 'error' : 'warning',
+      );
     }
   },
   onCompleted: async (siteID) => {
@@ -485,7 +503,7 @@ async function triggerMediaFetch(siteID?: string, manual = false) {
       (manual || !autoFetchedSites.has(site.id)),
   );
   if (!eligibleSites.length) {
-    if (manual) message.value = '请先在站点设置中配置 Cookie';
+    if (manual) notify('请先在站点设置中配置 Cookie', 'warning');
     return;
   }
 
@@ -503,11 +521,11 @@ async function triggerMediaFetch(siteID?: string, manual = false) {
   );
   const failures = results.flatMap((result, index) => {
     if (result.status === 'fulfilled') return [];
-    const error = result.reason instanceof Error ? result.reason.message : '抓取提交失败';
-    return [`${eligibleSites[index].name}：${error}`];
+    const name = eligibleSites[index].name;
+    return [result.reason instanceof Error ? `${name}：${result.reason.message}` : name];
   });
-  if (failures.length) floatingMessage.warning(failures.join('；'));
-  else if (manual) message.value = `正在获取 ${eligibleSites.length} 个站点的最新种子`;
+  if (failures.length) notify('抓取提交失败：' + failures.join('；'), 'error');
+  else if (manual) notify(`正在获取 ${eligibleSites.length} 个站点的最新种子`);
 }
 
 /** 响应媒体分页、筛选和首页自动抓取。 */
@@ -518,19 +536,17 @@ async function handleMediaQueryChange(query: Omit<TorrentPageQuery, 'sort_by' | 
 
 /** 登录需要鉴权的本地服务。 */
 async function login() {
-  message.value = '';
   try {
     await api.login(username.value, password.value);
     loggedIn.value = true;
     if (!isPlaybackLayout.value) await refresh();
   } catch (error) {
-    message.value = error instanceof Error ? error.message : 'Login failed';
+    notifyError('登录失败', error);
   }
 }
 
 /** 保存单个站点凭据。 */
 async function saveSiteCredential(site: Site) {
-  message.value = '';
   siteActions.value[site.id] = 'save';
   const draft = siteCredentials.value[site.id] ?? { user_agent: '', cookie: '' };
   try {
@@ -542,10 +558,10 @@ async function saveSiteCredential(site: Site) {
       has_cookie: site.has_cookie,
     });
     siteCredentials.value[site.id] = { user_agent: saved.user_agent, cookie: '' };
-    message.value = `Credential saved for ${site.name}`;
-    await refresh(false);
+    notify(`${site.name} 的站点凭据已保存`, 'success');
+    await refresh();
   } catch (error) {
-    message.value = error instanceof Error ? error.message : 'Failed to save site credential';
+    notifyError('保存站点凭据失败', error);
   } finally {
     siteActions.value[site.id] = '';
   }
@@ -555,7 +571,6 @@ async function saveSiteCredential(site: Site) {
 async function saveSiteAttendance(siteID: string) {
   const attendance = siteAttendances.value[siteID];
   if (!attendance) return;
-  message.value = '';
   siteActions.value[siteID] = 'attendance';
   try {
     siteAttendances.value[siteID] = await api.saveSiteAttendance(siteID, {
@@ -563,9 +578,9 @@ async function saveSiteAttendance(siteID: string) {
       time_of_day: attendance.time_of_day,
       timezone: attendance.timezone,
     });
-    message.value = '自动签到设置已保存';
+    notify('自动签到设置已保存', 'success');
   } catch (error) {
-    message.value = error instanceof Error ? error.message : '自动签到设置保存失败';
+    notifyError('自动签到设置保存失败', error);
   } finally {
     siteActions.value[siteID] = '';
   }
@@ -573,13 +588,12 @@ async function saveSiteAttendance(siteID: string) {
 
 /** 抓取单个站点并刷新数据库列表。 */
 async function fetchSite(siteID: string, request: SiteFetchRequest) {
-  message.value = '';
   siteActions.value[siteID] = 'fetch';
   try {
     const result = await startSiteFetch(siteID, request, 'manual');
-    message.value = `扫描任务已提交：${result.id}`;
+    notify(`扫描任务已提交：${result.id}`, 'success');
   } catch (error) {
-    message.value = error instanceof Error ? error.message : 'Fetch failed';
+    notifyError('提交扫描任务失败', error);
   } finally {
     siteActions.value[siteID] = '';
   }
@@ -587,17 +601,22 @@ async function fetchSite(siteID: string, request: SiteFetchRequest) {
 
 /** 保存全局站点扫描页数限制。 */
 async function saveFetchSettings(settings: FetchSettings) {
+  if (fetchSettingsSaving.value) return;
+  fetchSettingsSaving.value = true;
   try {
     fetchSettings.value = await api.saveFetchSettings(settings);
-    message.value = '抓取设置已保存';
+    notify('抓取设置已保存', 'success');
   } catch (error) {
-    message.value = error instanceof Error ? error.message : '抓取设置保存失败';
+    notifyError('抓取设置保存失败', error);
+  } finally {
+    fetchSettingsSaving.value = false;
   }
 }
 
 /** 保存 qBittorrent 配置。 */
 async function saveQBittorrent() {
-  message.value = '';
+  if (qbSaving.value) return;
+  qbSaving.value = true;
   try {
     const payload = {
       ...qbConfig.value,
@@ -611,36 +630,44 @@ async function saveQBittorrent() {
     qbTagsText.value = saved.tags?.join(', ') ?? '';
     qbFilterBuckets = new Map();
     resetQBStatusPolling();
-    message.value = 'qBittorrent settings saved';
+    notify('qBittorrent 设置已保存', 'success');
   } catch (error) {
-    message.value = error instanceof Error ? error.message : 'Failed to save qBittorrent settings';
+    notifyError('保存 qBittorrent 设置失败', error);
+  } finally {
+    qbSaving.value = false;
   }
 }
 
 /** 保存网络代理配置。 */
 async function saveNetwork() {
-  message.value = '';
+  if (networkSaving.value) return;
+  networkSaving.value = true;
   try {
     const saved = await api.saveNetwork(networkConfig.value);
     networkConfig.value = saved;
-    message.value = '网络代理设置已保存';
+    notify('网络代理设置已保存', 'success');
   } catch (error) {
-    message.value = error instanceof Error ? error.message : '保存网络代理设置失败';
+    notifyError('保存网络代理设置失败', error);
+  } finally {
+    networkSaving.value = false;
   }
 }
 
 /** 显式同步 qB 状态并刷新媒体卡片快照。 */
 async function syncQBittorrent() {
-  message.value = '';
+  if (qbSyncing.value) return;
   qbSyncing.value = true;
   try {
     const result = await api.syncQB();
     markQBStatusReady();
-    message.value = `qB 同步：匹配 ${result.torrent_matched ?? 0}，更新 ${result.torrent_updated ?? 0}，移除 ${result.torrent_removed ?? 0}`;
-    await refresh(false);
+    notify(
+      `qB 同步：匹配 ${result.torrent_matched ?? 0}，更新 ${result.torrent_updated ?? 0}，移除 ${result.torrent_removed ?? 0}`,
+      'success',
+    );
+    if (activePage.value === 'media') await loadTorrentPage();
     triggerQBPoll(true);
   } catch (error) {
-    message.value = error instanceof Error ? error.message : 'qB sync failed';
+    notifyError('同步 qB 状态失败', error);
   } finally {
     qbSyncing.value = false;
   }
@@ -650,7 +677,6 @@ async function syncQBittorrent() {
 async function controlTorrentQB(torrent: Torrent, action: 'start' | 'stop') {
   const key = `${torrent.site_id}:${torrent.id}`;
   qbActioning.value = key;
-  message.value = '';
   try {
     const status = await api.controlTorrentQB(torrent.site_id, torrent.id, action);
     const completed = (status.progress ?? torrent.qb_status?.progress ?? 0) >= 1;
@@ -661,7 +687,7 @@ async function controlTorrentQB(torrent: Torrent, action: 'start' | 'stop') {
       status.upload_speed = 0;
     }
     status.fetched_at = new Date().toISOString();
-    message.value = action === 'stop' ? 'qB 任务已暂停' : 'qB 任务已恢复';
+    notify(action === 'stop' ? 'qB 任务已暂停' : 'qB 任务已恢复', 'success');
     torrent.qb_status = status;
     const optimisticUntil = Date.now() + qbOptimisticUpdateDelayMs;
     qbOptimisticUntil.set(key, optimisticUntil);
@@ -671,7 +697,7 @@ async function controlTorrentQB(torrent: Torrent, action: 'start' | 'stop') {
       triggerQBPoll(true);
     }, qbOptimisticUpdateDelayMs);
   } catch (error) {
-    message.value = error instanceof Error ? error.message : 'qB control failed';
+    notifyError('操作 qB 任务失败', error);
   } finally {
     qbActioning.value = '';
   }
@@ -680,7 +706,7 @@ async function controlTorrentQB(torrent: Torrent, action: 'start' | 'stop') {
 /** 使用浏览器或桌面系统默认浏览器打开 qBittorrent WebUI。 */
 async function openQBittorrent() {
   if (!qbConfig.value.url.trim()) {
-    message.value = '请先配置 qBittorrent WebUI URL';
+    notify('请先配置 qBittorrent WebUI 地址', 'warning');
     return;
   }
 
@@ -689,7 +715,7 @@ async function openQBittorrent() {
     const target = resolveQBWebUIURL(qbConfig.value.url, nexusHostname);
     await openExternalURL(target);
   } catch (error) {
-    message.value = error instanceof Error ? error.message : '无法打开 qBittorrent WebUI';
+    notifyError('无法打开 qBittorrent WebUI', error);
   }
 }
 
@@ -702,7 +728,7 @@ onMounted(async () => {
     }
   } catch (error) {
     loading.value = false;
-    message.value = error instanceof Error ? error.message : 'Failed to connect to service';
+    notifyError('连接服务失败', error);
   }
 });
 
@@ -716,14 +742,14 @@ watch(isPlaybackLayout, (playbackLayout, previous) => {
     <NGlobalStyle />
     <div v-if="isPlaybackLayout && !showLogin" class="playback-app-shell">
       <header class="playback-app-header">
-        <RouterLink :to="playbackReturn.path" class="playback-brand">
+        <RouterLink :to="playbackReturn.to" class="playback-brand">
           <NIcon :component="Database" size="25" class="brand-icon" />
           <span>
             <strong>NexusBridge</strong>
             <small>{{ currentTitle }}</small>
           </span>
         </RouterLink>
-        <RouterLink v-slot="{ href, navigate }" :to="playbackReturn.path" custom>
+        <RouterLink v-slot="{ href, navigate }" :to="playbackReturn.to" custom>
           <NButton tag="a" :href="href" secondary @click="navigate">{{ playbackReturn.label }}</NButton>
         </RouterLink>
       </header>
@@ -734,14 +760,11 @@ watch(isPlaybackLayout, (playbackLayout, previous) => {
       <NLayoutSider class="desktop-sider" bordered :width="248">
         <div class="brand-block sider-brand">
           <NIcon :component="Database" size="28" class="brand-icon" />
-          <div>
-            <h1>NexusBridge</h1>
-            <p>Local PT bridge</p>
-          </div>
+          <h1>NexusBridge</h1>
         </div>
 
         <nav class="side-nav">
-          <RouterLink v-for="item in navItems" :key="item.key" v-slot="{ href, navigate }" :to="item.to" custom>
+          <RouterLink v-for="item in desktopNavItems" :key="item.key" v-slot="{ href, navigate }" :to="item.to" custom>
             <NButton
               tag="a"
               :href="href"
@@ -815,28 +838,16 @@ watch(isPlaybackLayout, (playbackLayout, previous) => {
           </div>
           <div class="page-title">
             <strong>{{ currentTitle }}</strong>
-            <span>{{ health?.addr ?? '0.0.0.0:8090' }}</span>
           </div>
-          <NButton
-            v-if="!showLogin && activePage !== 'libraries' && activePage !== 'logs' && activePage !== 'videos'"
-            type="primary"
-            :loading="loading"
-            @click="() => refresh()"
-          >
-            <template #icon>
-              <NIcon :component="RefreshCw" />
-            </template>
-            Refresh
-          </NButton>
         </NLayoutHeader>
 
         <NLayoutContent class="app-content">
-          <NCard v-if="showLogin" class="login-card" title="Sign in" :bordered="false">
+          <NCard v-if="showLogin" class="login-card" title="登录" :bordered="false">
             <NForm @submit.prevent="login">
-              <NFormItem label="Username">
+              <NFormItem label="用户名">
                 <NInput v-model:value="username" autocomplete="username" />
               </NFormItem>
-              <NFormItem label="Password">
+              <NFormItem label="密码">
                 <NInput
                   v-model:value="password"
                   type="password"
@@ -848,7 +859,7 @@ watch(isPlaybackLayout, (playbackLayout, previous) => {
                 <template #icon>
                   <NIcon :component="ShieldCheck" />
                 </template>
-                Sign in
+                登录
               </NButton>
             </NForm>
           </NCard>
@@ -899,7 +910,7 @@ watch(isPlaybackLayout, (playbackLayout, previous) => {
       ref="downloadDialog"
       :active="!isPlaybackLayout"
       :default-category="qbConfig.category"
-      :refresh="() => refresh(false)"
+      :refresh="refresh"
       @message="setMessage"
     />
   </NConfigProvider>

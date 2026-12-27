@@ -5,20 +5,28 @@ import { computed, onBeforeUnmount, ref, watch } from 'vue';
 import { NAlert, NButton, NCard, NEmpty, NIcon, NInput, NPagination, NSelect, NSpin, NTag } from 'naive-ui';
 import { useRoute, useRouter } from 'vue-router';
 import { api } from '../api';
-import type { VideoItem, VideoPage, VideoPageQuery, VideoSource } from '../types';
+import type { Site, VideoItem, VideoPage, VideoPageQuery, VideoSource } from '../types';
+import { resolveSiteName } from '../utils/labels';
 import { formatByteSize } from '../utils/format';
 import MediaCover from '../components/MediaCover.vue';
 import QBFileManager from '../components/QBFileManager.vue';
 
-const props = defineProps<{ revision: number }>();
+const props = defineProps<{ revision: number; sites: Site[] }>();
 const route = useRoute();
 const router = useRouter();
 const pageSizes = [24, 48, 96];
+const pageSizeOptions = pageSizes.map((value) => ({ label: `${value} 条/页`, value }));
+const narrowScreen = window.matchMedia('(max-width: 720px)');
+const mobile = ref(narrowScreen.matches);
+function updateScreen() {
+  mobile.value = narrowScreen.matches;
+}
+narrowScreen.addEventListener('change', updateScreen);
 const sourceOptions = [
   { label: '全部来源', value: 'all' },
-  { label: '有 qB 任务', value: 'qb' },
+  { label: '有 qB 任务（全部）', value: 'qb' },
   { label: '已关联站点', value: 'site' },
-  { label: '仅 qB', value: 'qb_only' },
+  { label: '仅 qB 任务', value: 'qb_only' },
   { label: '无 qB 任务', value: 'local' },
 ] as const;
 const sortOptions = [
@@ -30,11 +38,12 @@ const sortOptions = [
   { label: '大小 · 从小到大', value: 'size-asc' },
 ] as const;
 const labels: Record<VideoSource, string> = {
-  site: '站点关联',
-  qb_only: '仅 qB',
+  site: '已关联站点',
+  qb_only: '仅 qB 任务',
   local: '无 qB 任务',
   unknown: '归属待核实',
 };
+const sourceTypes = { site: 'info', qb_only: 'success', local: 'default', unknown: 'warning' } as const;
 const result = ref<VideoPage>();
 const error = ref('');
 const loading = ref(false);
@@ -147,6 +156,7 @@ watch(
   () => void load(false, true),
 );
 onBeforeUnmount(() => {
+  narrowScreen.removeEventListener('change', updateScreen);
   clearTimeout(timer);
   pending = false;
   controller?.abort();
@@ -157,10 +167,6 @@ onBeforeUnmount(() => {
   <section class="view-stack video-catalog">
     <NCard :bordered="false">
       <header class="video-toolbar">
-        <div class="video-heading">
-          <h2>全部视频</h2>
-          <span v-if="result" class="muted">{{ result.total }} 个视频</span>
-        </div>
         <div class="video-filters">
           <NInput
             :value="search"
@@ -187,6 +193,7 @@ onBeforeUnmount(() => {
             <template #icon><NIcon :component="RefreshCw" /></template>刷新
           </NButton>
         </div>
+        <span v-if="result" class="muted video-count">{{ result.total }} 个视频</span>
       </header>
     </NCard>
     <NAlert v-if="error" type="error" :bordered="false">{{ error }}</NAlert>
@@ -225,12 +232,12 @@ onBeforeUnmount(() => {
             </div>
           </a>
           <div class="video-info">
-            <NTag
-              size="small"
-              :bordered="false"
-              :type="video.source === 'site' ? 'info' : video.source === 'qb_only' ? 'success' : 'default'"
-            >
-              {{ video.site_id || labels[video.source] }}
+            <NTag size="small" :bordered="false" :type="sourceTypes[video.source]">
+              {{
+                video.source === 'site'
+                  ? resolveSiteName(video.site_id, props.sites) || labels.site
+                  : labels[video.source]
+              }}
             </NTag>
             <span>{{ formatByteSize(video.size) }}</span>
             <time :datetime="video.modified_at">{{ dates.format(new Date(video.modified_at)) }}</time>
@@ -256,20 +263,39 @@ onBeforeUnmount(() => {
                 ? '没有符合条件的视频'
                 : '暂无视频。可在媒体库添加目录，或连接 qB 读取已下载的视频。'
           "
-        />
+        >
+          <template v-if="!loading" #extra>
+            <div class="video-empty-actions">
+              <NButton secondary size="small" @click="router.push({ name: 'libraries' })">媒体库</NButton>
+              <NButton secondary size="small" @click="router.push({ name: 'settings-qbittorrent' })"
+                >qBittorrent 设置</NButton
+              >
+            </div>
+          </template>
+        </NEmpty>
       </NCard>
     </NSpin>
     <NCard v-if="result && result.total > pageSizes[0]" :bordered="false">
-      <NPagination
-        :page="page"
-        :page-size="query.limit"
-        :item-count="result.total"
-        :page-sizes="pageSizes"
-        :page-slot="5"
-        show-size-picker
-        @update:page="(value) => change({}, value)"
-        @update:page-size="(limit) => change({ limit })"
-      />
+      <div class="media-pagination">
+        <NPagination
+          :page="page"
+          :page-size="query.limit"
+          :item-count="result.total"
+          :page-sizes="pageSizeOptions"
+          :simple="mobile"
+          :page-slot="5"
+          :show-size-picker="!mobile"
+          @update:page="(value) => change({}, value)"
+          @update:page-size="(limit) => change({ limit })"
+        />
+        <NSelect
+          v-if="mobile"
+          :value="query.limit"
+          :options="pageSizeOptions"
+          aria-label="每页条数"
+          @update:value="(limit) => change({ limit })"
+        />
+      </div>
     </NCard>
     <QBFileManager
       v-if="managerHash"
@@ -283,7 +309,7 @@ onBeforeUnmount(() => {
 
 <style scoped>
 .video-toolbar,
-.video-heading,
+.video-empty-actions,
 .video-info {
   display: flex;
   align-items: center;
@@ -293,17 +319,14 @@ onBeforeUnmount(() => {
 .video-toolbar {
   justify-content: space-between;
 }
-.video-heading h2 {
-  margin: 0;
-}
-.video-heading span {
+.video-count {
   font-size: 13px;
 }
 .video-filters {
   flex: 1 1 640px;
   max-width: 810px;
   display: grid;
-  grid-template-columns: minmax(170px, 1fr) 148px 200px auto;
+  grid-template-columns: minmax(170px, 1fr) 174px 200px auto;
   gap: 10px;
 }
 .video-grid {
@@ -341,18 +364,21 @@ onBeforeUnmount(() => {
   border: none;
   border-radius: 0;
 }
-.media-poster:has(> img + img) {
+.media-poster:has(> img:not(.cover-loading) + img:not(.cover-loading)) {
   grid-template-columns: minmax(0, 35fr) minmax(0, 65fr);
+}
+@media (hover: hover) and (pointer: fine) {
+  .media-poster {
+    transition: grid-template-columns 0.2s ease;
+  }
+  .video-open:hover .media-poster:has(> img:not(.cover-loading) + img:not(.cover-loading)) {
+    grid-template-columns: minmax(0, 0fr) minmax(0, 100fr);
+  }
 }
 /* 任一图片失败时让可用图片占满，两张都失败时只保留一个占位。 */
 .media-poster:has(> img) > :deep(.media-poster-placeholder),
 .media-poster > :deep(.media-poster-placeholder + .media-poster-placeholder) {
   display: none;
-}
-@media (hover: hover) and (pointer: fine) {
-  .video-open:hover .media-poster:has(> img + img) {
-    grid-template-columns: minmax(0, 0fr) minmax(0, 1fr);
-  }
 }
 .video-play {
   position: absolute;
@@ -397,6 +423,13 @@ onBeforeUnmount(() => {
 .video-info .n-tag {
   max-width: 45%;
   overflow: hidden;
+}
+.video-info :deep(.n-tag__content) {
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.video-empty-actions {
+  justify-content: center;
 }
 .video-empty {
   padding: 24px 0;

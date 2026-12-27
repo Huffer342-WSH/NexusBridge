@@ -17,17 +17,19 @@ import {
   NSpin,
   NSwitch,
   NTag,
+  NTooltip,
 } from 'naive-ui';
 import { useRoute, useRouter, type LocationQueryRaw } from 'vue-router';
 import { api } from '../../api';
 import { useMediaDisplaySettings } from '../../composables/useMediaDisplaySettings';
 import type { MediaFilterOptions, Site, Torrent, TorrentPageQuery } from '../../types';
 import { formatByteSize, formatByteSpeed } from '../../utils/format';
+import { resolveSiteName } from '../../utils/labels';
 import { siteCoverURL } from '../../utils/cover';
 import MediaCover from '../../components/MediaCover.vue';
 import MediaDetails from './MediaDetails.vue';
 import MediaQuickSettings from './MediaQuickSettings.vue';
-import QBStatusFilter, { type QBFilterValue } from './QBStatusFilter.vue';
+import QBStatusFilter from './QBStatusFilter.vue';
 import QBDeleteButton from '../../components/QBDeleteButton.vue';
 import QBFileManager from '../../components/QBFileManager.vue';
 import QBFileSummary from '../../components/QBFileSummary.vue';
@@ -44,6 +46,7 @@ const props = defineProps<{
 }>();
 
 const emit = defineEmits<{
+  message: [text: string, type?: 'success' | 'error'];
   download: [torrent: Torrent];
   controlQb: [torrent: Torrent, action: 'start' | 'stop'];
   queryChange: [query: Omit<TorrentPageQuery, 'sort_by' | 'sort_direction'>];
@@ -74,10 +77,7 @@ const mediaFilterOptions = ref<MediaFilterOptions>({
 });
 const page = ref(1);
 const pageSize = ref(50);
-const deleteTarget = ref<Torrent | null>(null);
 const deletingHash = ref('');
-const deleteError = ref('');
-const deleteNotice = ref('');
 let searchTimer: ReturnType<typeof setTimeout> | undefined;
 const { settings: displaySettings, layoutClass, layoutStyle, mobile } = useMediaDisplaySettings();
 const pageSizes = new Set([20, 50, 100]);
@@ -91,10 +91,6 @@ const siteOptions = computed(() => [
     value: site.id,
   })),
 ]);
-const qbFilterValue = computed<QBFilterValue>(() => {
-  if (qbTask.value === 'all' || qbTask.value === 'absent') return qbTask.value;
-  return qbProgress.value === 'all' ? 'present' : qbProgress.value;
-});
 const mediaFilterCount = computed(
   () =>
     categoryFilters.value.length +
@@ -116,14 +112,6 @@ const qbFilterNotice = computed(() => {
     return 'qB 当前断开，筛选结果使用本进程最后一次成功同步的状态。';
   }
   return '';
-});
-
-const siteNameByID = computed(() => {
-  const names = new Map<string, string>();
-  for (const site of props.sites) {
-    names.set(site.id, site.name);
-  }
-  return names;
 });
 
 function emitQuery() {
@@ -290,7 +278,7 @@ onBeforeUnmount(() => {
   if (searchTimer) clearTimeout(searchTimer);
 });
 
-/** 切换站点时清除只对原站点有效的 checkbox 与促销条件。 */
+/** 切换站点时清除原站点的筛选条件。 */
 function updateActiveSite(value: string) {
   applyingRoute = true;
   activeSite.value = value;
@@ -362,7 +350,7 @@ function toggleMediaFilter(target: 'category' | 'promotion', value: string) {
     : [...source.value, value];
 }
 
-/** 切换站点 checkbox 分组中的一个值。 */
+/** 切换站点筛选分组中的一个值。 */
 function toggleSiteCheckboxFilter(groupName: string, value: string) {
   const current = siteCheckboxFilters.value[groupName] ?? [];
   const next = current.includes(value) ? current.filter((item) => item !== value) : [...current, value];
@@ -372,7 +360,7 @@ function toggleSiteCheckboxFilter(groupName: string, value: string) {
   siteCheckboxFilters.value = filters;
 }
 
-/** 清空当前站点的 checkbox 与促销筛选。 */
+/** 清空当前站点的筛选条件。 */
 function resetMediaFilters() {
   applyingRoute = true;
   categoryFilters.value = [];
@@ -382,21 +370,11 @@ function resetMediaFilters() {
   resetPageAndSyncURL();
 }
 
-/** 返回站点显示名称。 */
-function siteDisplayName(siteID: string) {
-  return siteNameByID.value.get(siteID) ?? siteID;
-}
-
-/** 将单选菜单值转换为后端使用的 qB 任务与进度条件。 */
-function updateQBFilter(value: QBFilterValue) {
+/** 一次更新任务和进度条件，避免中间状态触发额外查询。 */
+function updateQBFilter(task: typeof qbTask.value, progress: typeof qbProgress.value) {
   applyingRoute = true;
-  if (value === 'incomplete' || value === 'complete') {
-    qbTask.value = 'present';
-    qbProgress.value = value;
-  } else {
-    qbTask.value = value;
-    qbProgress.value = 'all';
-  }
+  qbTask.value = task;
+  qbProgress.value = progress;
   applyingRoute = false;
   resetPageAndSyncURL();
 }
@@ -453,24 +431,15 @@ function qbTags(torrent: Torrent) {
     .filter(Boolean);
 }
 
-/** 删除选中卡片的任务，执行期间不切换目标。 */
-function deleteTorrent(torrent: Torrent, deleteFiles: boolean) {
-  if (deletingHash.value) return;
-  deleteTarget.value = torrent;
-  void deleteQBTask(deleteFiles);
-}
-
 /** 删除当前卡片关联的 qB 任务，并立即更新卡片状态。 */
-async function deleteQBTask(deleteFiles: boolean) {
-  const torrent = deleteTarget.value;
-  const hash = torrent?.qb_status?.hash?.trim() ?? '';
-  if (!torrent || !hash || deletingHash.value) {
-    deleteError.value = '当前卡片没有可删除的 qB 任务 hash，请先同步 qB 状态。';
+async function deleteTorrent(torrent: Torrent, deleteFiles: boolean) {
+  if (deletingHash.value) return;
+  const hash = torrent.qb_status?.hash?.trim();
+  if (!hash) {
+    emit('message', '未找到 qB 任务标识，请先同步 qB 状态。', 'error');
     return;
   }
   deletingHash.value = hash;
-  deleteError.value = '';
-  deleteNotice.value = '';
   try {
     await api.deleteQBTorrent(hash, deleteFiles);
     if (torrent.qb_status) {
@@ -485,9 +454,9 @@ async function deleteQBTask(deleteFiles: boolean) {
         fetched_at: new Date().toISOString(),
       };
     }
-    deleteNotice.value = deleteFiles ? 'qB 任务及已下载文件已删除。' : 'qB 任务已删除，已下载文件保留。';
+    emit('message', deleteFiles ? 'qB 任务及已下载文件已删除。' : 'qB 任务已删除，已下载文件保留。', 'success');
   } catch (reason) {
-    deleteError.value = reason instanceof Error ? reason.message : '删除 qB 任务失败';
+    emit('message', reason instanceof Error ? reason.message : '删除 qB 任务失败', 'error');
   } finally {
     deletingHash.value = '';
   }
@@ -504,32 +473,44 @@ async function deleteQBTask(deleteFiles: boolean) {
         <NSelect :value="activeSite" :options="siteOptions" class="site-filter" @update:value="updateActiveSite" />
         <NPopover
           v-model:show="mediaFilterOpen"
+          :disabled="mediaFilterDisabled"
           trigger="click"
           placement="bottom-start"
           :show-arrow="false"
           content-class="media-filter-popover"
         >
           <template #trigger>
-            <NButton
-              secondary
-              class="media-filter-trigger"
-              :disabled="mediaFilterDisabled"
-              :title="mediaFilterDisabled ? '请先选择单个站点' : '筛选当前站点的 checkbox 与促销状态'"
-              :aria-expanded="mediaFilterOpen"
-              aria-haspopup="menu"
-            >
-              <span class="media-filter-trigger-label">
-                <NIcon :component="ListFilter" />
-                <span>{{ mediaFilterLabel }}</span>
-              </span>
-              <NIcon :component="ChevronDown" class="media-filter-chevron" />
-            </NButton>
+            <NTooltip :disabled="!mediaFilterDisabled">
+              <template #trigger>
+                <span
+                  class="media-filter-anchor"
+                  :tabindex="mediaFilterDisabled ? 0 : undefined"
+                  :aria-label="mediaFilterDisabled ? '站点筛选，选择单个站点后可用' : undefined"
+                >
+                  <NButton
+                    secondary
+                    class="media-filter-trigger"
+                    :disabled="mediaFilterDisabled"
+                    :title="mediaFilterDisabled ? '选择单个站点后可用' : '筛选当前站点的分类、标签与促销'"
+                    :aria-expanded="mediaFilterOpen"
+                    aria-haspopup="menu"
+                  >
+                    <span class="media-filter-trigger-label">
+                      <NIcon :component="ListFilter" />
+                      <span>{{ mediaFilterLabel }}</span>
+                    </span>
+                    <NIcon :component="ChevronDown" class="media-filter-chevron" />
+                  </NButton>
+                </span>
+              </template>
+              选择单个站点后可用
+            </NTooltip>
           </template>
-          <div class="media-filter-panel" role="menu" aria-label="站点 checkbox 与促销筛选">
+          <div class="media-filter-panel" role="menu" aria-label="站点分类、标签与促销筛选">
             <div class="media-filter-heading">
               <div>
-                <strong>{{ siteNameByID.get(activeSite) ?? activeSite }}</strong>
-                <span>同组内匹配任一选项，不同分组同时生效</span>
+                <strong>{{ resolveSiteName(activeSite, props.sites) }}</strong>
+                <span>组内任选，组间同时满足</span>
               </div>
               <NButton
                 text
@@ -605,102 +586,59 @@ async function deleteQBTask(deleteFiles: boolean) {
                   !mediaFilterOptions.promotions.length
                 "
                 size="small"
-                description="该站点未定义可用的 checkbox 或促销筛选"
+                description="该站点暂无可用筛选项"
               />
             </template>
-            <div class="media-filter-footer">
-              <span>未选择时显示该站点全部种子</span>
-              <strong>{{ mediaFilterCount ? `已选 ${mediaFilterCount} 项` : '未筛选' }}</strong>
-            </div>
           </div>
         </NPopover>
-        <QBStatusFilter :model-value="qbFilterValue" @update:model-value="updateQBFilter" />
-        <div class="media-pinned">
+        <QBStatusFilter :qb-task="qbTask" :qb-progress="qbProgress" @update="updateQBFilter" />
+        <div class="media-pinned" @click="includePinned = !includePinned">
           <span class="muted">置顶优先</span>
-          <NSwitch v-model:value="includePinned" size="small" aria-label="置顶优先" />
+          <NSwitch v-model:value="includePinned" size="small" aria-label="置顶优先" @click.stop />
         </div>
+        <MediaQuickSettings v-model="displaySettings" :mobile="mobile" />
       </div>
     </div>
 
-    <NAlert v-if="deleteNotice" type="success" closable :bordered="false" @close="deleteNotice = ''">
-      {{ deleteNotice }}
-    </NAlert>
     <NAlert v-if="qbFilterNotice" type="warning" :bordered="false">
       {{ qbFilterNotice }}
     </NAlert>
 
-    <div v-if="torrents.length" class="media-list" :class="layoutClass" :style="layoutStyle">
-      <NCard v-for="torrent in torrents" :key="`${torrent.site_id}:${torrent.id}`" :bordered="false" class="media-item">
-        <div class="media-poster">
-          <MediaCover
-            :key="coverKey(torrent)"
-            :src="
-              torrent.cover_url || torrent.qb_status?.added || (!torrent.qb_status && torrent.info_hash_v1)
-                ? siteCoverURL(torrent)
-                : ''
-            "
-            :alt="torrent.title"
-            :label="torrent.site_id"
-          />
-          <NButton
-            v-if="canOpenPlayback(torrent)"
-            tag="a"
-            :href="playbackHref(torrent)"
-            target="_blank"
-            rel="noopener noreferrer"
-            class="card-play-button"
-            type="primary"
-            circle
-            aria-label="在新标签页播放"
-            @click.stop
-          >
-            <template #icon><NIcon :component="Play" /></template>
-          </NButton>
-          <NButton
-            v-else-if="torrent.qb_status?.added"
-            class="card-play-button"
-            type="primary"
-            circle
-            aria-label="管理种子文件"
-            @click.stop="openFileManager(torrent)"
-          >
-            <template #icon><NIcon :component="Play" /></template>
-          </NButton>
-          <TorrentStatusControl
-            class="card-status-control"
-            :torrent="torrent"
-            :loading="qbActioning === `${torrent.site_id}:${torrent.id}`"
-            @download="emit('download', $event)"
-            @control="(item, action) => emit('controlQb', item, action)"
-          />
-        </div>
-
-        <div class="media-body">
-          <div class="media-title-row">
-            <div>
-              <a
-                v-if="canOpenPlayback(torrent)"
-                class="media-title-link"
-                :href="playbackHref(torrent)"
-                target="_blank"
-                rel="noopener noreferrer"
-                title="在新标签页播放"
-              >
-                <h3 :class="`media-title-${displaySettings.titleMode}`">{{ torrent.title }}</h3>
-              </a>
-              <button
-                v-else-if="torrent.qb_status?.added"
-                type="button"
-                class="media-title-link"
-                title="管理种子文件"
-                @click="openFileManager(torrent)"
-              >
-                <h3 :class="`media-title-${displaySettings.titleMode}`">{{ torrent.title }}</h3>
-              </button>
-              <h3 v-else :class="`media-title-${displaySettings.titleMode}`">{{ torrent.title }}</h3>
-            </div>
+    <NSpin :show="loading" :description="!torrents.length ? '正在加载站点种子…' : undefined">
+      <div v-if="torrents.length" class="media-list" :class="layoutClass" :style="layoutStyle">
+        <NCard
+          v-for="torrent in torrents"
+          :key="`${torrent.site_id}:${torrent.id}`"
+          :bordered="false"
+          class="media-item"
+        >
+          <div class="media-poster">
+            <MediaCover
+              :key="coverKey(torrent)"
+              :src="
+                torrent.cover_url || torrent.qb_status?.added || (!torrent.qb_status && torrent.info_hash_v1)
+                  ? siteCoverURL(torrent)
+                  : ''
+              "
+              :alt="torrent.title"
+              :label="resolveSiteName(torrent.site_id, props.sites) || '暂无封面'"
+            />
+            <NButton
+              v-if="canOpenPlayback(torrent)"
+              tag="a"
+              :href="playbackHref(torrent)"
+              target="_blank"
+              rel="noopener noreferrer"
+              class="card-play-button"
+              type="primary"
+              circle
+              aria-label="在新标签页播放"
+              @click.stop
+            >
+              <template #icon><NIcon :component="Play" /></template>
+            </NButton>
             <TorrentStatusControl
-              class="list-status-control"
+              class="card-status-control"
               :torrent="torrent"
               :loading="qbActioning === `${torrent.site_id}:${torrent.id}`"
               @download="emit('download', $event)"
@@ -708,65 +646,99 @@ async function deleteQBTask(deleteFiles: boolean) {
             />
           </div>
 
-          <NSpace class="media-tags" size="small">
-            <NTag v-if="torrent.sticky_level > 0" round size="small" type="warning"
-              >置顶 {{ torrent.sticky_level }}</NTag
-            >
-            <NTag round size="small">{{ siteDisplayName(torrent.site_id) }}</NTag>
-            <NTag v-if="torrent.category" round size="small" type="info">{{ torrent.category }}</NTag>
-            <NTag v-if="torrent.promotion" round size="small" type="success">{{ torrent.promotion }}</NTag>
-          </NSpace>
-
-          <MediaDetails
-            :published="torrent.published_text || formatDate(torrent.published_at)"
-            :size="formatByteSize(torrent.size_bytes)"
-            :seeders="torrent.seeders"
-          >
-            <template #summary>
-              <QBFileSummary
-                v-if="torrent.qb_status?.added && torrent.qb_status.hash"
-                :key="torrent.qb_status.hash"
-                :hash="torrent.qb_status.hash"
-                :complete="(torrent.qb_status.progress ?? 0) >= 1"
-                @summary="(hash, summary) => (summaries[hash] = summary)"
-                @open="managerHash = torrent.qb_status.hash!"
+          <div class="media-body">
+            <div class="media-title-row">
+              <div>
+                <a
+                  v-if="canOpenPlayback(torrent)"
+                  class="media-title-link"
+                  :href="playbackHref(torrent)"
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  title="在新标签页播放"
+                >
+                  <h3 :class="`media-title-${displaySettings.titleMode}`">{{ torrent.title }}</h3>
+                </a>
+                <button
+                  v-else-if="torrent.qb_status?.added"
+                  type="button"
+                  class="media-title-link"
+                  title="管理种子文件"
+                  @click="openFileManager(torrent)"
+                >
+                  <h3 :class="`media-title-${displaySettings.titleMode}`">{{ torrent.title }}</h3>
+                </button>
+                <h3 v-else :class="`media-title-${displaySettings.titleMode}`">{{ torrent.title }}</h3>
+              </div>
+              <TorrentStatusControl
+                class="list-status-control"
+                :torrent="torrent"
+                :loading="qbActioning === `${torrent.site_id}:${torrent.id}`"
+                @download="emit('download', $event)"
+                @control="(item, action) => emit('controlQb', item, action)"
               />
-            </template>
-            <NSpace size="small">
-              <span>下载中 {{ torrent.leechers ?? '-' }}</span>
-              <span>完成 {{ torrent.snatches ?? '-' }}</span>
-              <span>评论 {{ torrent.comments ?? '-' }}</span>
+            </div>
+
+            <NSpace class="media-tags" size="small">
+              <NTag v-if="torrent.sticky_level > 0" round size="small" type="warning"
+                >置顶 {{ torrent.sticky_level }}</NTag
+              >
+              <NTag round size="small">{{ resolveSiteName(torrent.site_id, props.sites) }}</NTag>
+              <NTag v-if="torrent.category" round size="small" type="info">{{ torrent.category }}</NTag>
+              <NTag v-if="torrent.promotion" round size="small" type="success">{{ torrent.promotion }}</NTag>
             </NSpace>
-            <template v-if="torrent.qb_status?.added">
-              <span
-                >↓ {{ formatByteSpeed(torrent.qb_status.download_speed) }} · ↑
-                {{ formatByteSpeed(torrent.qb_status.upload_speed) }}</span
-              >
-              <span v-if="torrent.qb_status.category || torrent.qb_status.tags">
-                {{ [torrent.qb_status.category, ...qbTags(torrent)].filter(Boolean).join(' · ') }}
-              </span>
-              <span v-if="torrent.qb_status.save_path">{{ torrent.qb_status.save_path }}</span>
-              <span v-if="torrent.qb_status.fetched_at" class="muted"
-                >最近同步 {{ formatDate(torrent.qb_status.fetched_at) }}</span
-              >
-            </template>
-            <template v-if="torrent.qb_status?.added" #actions>
-              <QBDeleteButton
-                :compact="mobile && (displaySettings.layout === 'list' || displaySettings.mobileColumns === 2)"
-                :file-count="summaries[torrent.qb_status.hash ?? '']?.count"
-                :loading="Boolean(deletingHash)"
-                :error="deleteTarget === torrent ? deleteError : undefined"
-                @confirm="(deleteFiles) => deleteTorrent(torrent, deleteFiles)"
-              />
-            </template>
-          </MediaDetails>
-        </div>
-      </NCard>
-    </div>
 
-    <NCard v-else :bordered="false">
-      <NEmpty :description="loading ? 'Loading media...' : 'No cached torrents matched'" />
-    </NCard>
+            <MediaDetails
+              :published="torrent.published_text || formatDate(torrent.published_at)"
+              :size="formatByteSize(torrent.size_bytes)"
+              :seeders="torrent.seeders"
+            >
+              <template #summary>
+                <QBFileSummary
+                  v-if="torrent.qb_status?.added && torrent.qb_status.hash"
+                  :key="torrent.qb_status.hash"
+                  :hash="torrent.qb_status.hash"
+                  :complete="(torrent.qb_status.progress ?? 0) >= 1"
+                  @summary="(hash, summary) => (summaries[hash] = summary)"
+                  @open="managerHash = torrent.qb_status.hash!"
+                />
+              </template>
+              <NSpace size="small">
+                <span>下载中 {{ torrent.leechers ?? '-' }}</span>
+                <span>完成 {{ torrent.snatches ?? '-' }}</span>
+                <span>评论 {{ torrent.comments ?? '-' }}</span>
+              </NSpace>
+              <template v-if="torrent.qb_status?.added">
+                <span
+                  >↓ {{ formatByteSpeed(torrent.qb_status.download_speed) }} · ↑
+                  {{ formatByteSpeed(torrent.qb_status.upload_speed) }}</span
+                >
+                <span v-if="torrent.qb_status.category || torrent.qb_status.tags">
+                  {{ [torrent.qb_status.category, ...qbTags(torrent)].filter(Boolean).join(' · ') }}
+                </span>
+                <span v-if="torrent.qb_status.save_path">{{ torrent.qb_status.save_path }}</span>
+                <span v-if="torrent.qb_status.fetched_at" class="muted"
+                  >最近同步 {{ formatDate(torrent.qb_status.fetched_at) }}</span
+                >
+              </template>
+              <template v-if="torrent.qb_status?.added" #actions>
+                <QBDeleteButton
+                  :compact="mobile && (displaySettings.layout === 'list' || displaySettings.mobileColumns === 2)"
+                  :target-hash="torrent.qb_status.hash"
+                  :file-count="summaries[torrent.qb_status.hash ?? '']?.count"
+                  :loading="Boolean(deletingHash)"
+                  @confirm="(deleteFiles) => deleteTorrent(torrent, deleteFiles)"
+                />
+              </template>
+            </MediaDetails>
+          </div>
+        </NCard>
+      </div>
+
+      <NCard v-else :bordered="false" class="media-placeholder">
+        <NEmpty v-if="!loading" description="没有匹配的种子" />
+      </NCard>
+    </NSpin>
 
     <div class="media-pagination">
       <NPagination
@@ -780,7 +752,6 @@ async function deleteQBTask(deleteFiles: boolean) {
       <NSelect v-if="mobile" v-model:value="pageSize" :options="pageSizeOptions" aria-label="每页条数" />
     </div>
 
-    <MediaQuickSettings v-model="displaySettings" :mobile="mobile" />
     <QBFileManager
       v-if="managerHash"
       :key="managerHash"

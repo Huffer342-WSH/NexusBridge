@@ -20,45 +20,22 @@ function attemptAutoplay(event: Event) {
 </script>
 
 <template>
-  <div class="native-audio" :style="poster ? { backgroundImage: `url(${poster})` } : undefined">
-    <div class="native-audio-shade" />
-    <audio
-      class="native-audio-control"
-      controls
-      autoplay
-      preload="metadata"
-      :aria-label="title"
-      @canplay.once="attemptAutoplay"
-      @error="emit('error', '浏览器无法加载或解码这个音频源文件')"
-    >
-      <source :src="source" :type="mimeType" />
-    </audio>
-  </div>
+  <audio
+    class="native-audio-control"
+    controls
+    autoplay
+    preload="metadata"
+    :aria-label="name || title"
+    @canplay.once="attemptAutoplay"
+    @error="emit('error', '浏览器无法加载或解码这个音频源文件')"
+  >
+    <source :src="source" :type="mimeType" />
+  </audio>
 </template>
 
 <style scoped>
-.native-audio {
-  position: relative;
-  display: grid;
-  width: 100%;
-  height: 100%;
-  place-items: end center;
-  padding: clamp(24px, 6vw, 64px);
-  background-color: #0f172a;
-  background-position: center;
-  background-size: cover;
-}
-
-.native-audio-shade {
-  position: absolute;
-  inset: 0;
-  background: linear-gradient(180deg, rgba(15, 23, 42, 0.32), rgba(15, 23, 42, 0.9));
-  backdrop-filter: blur(18px);
-}
-
 .native-audio-control {
-  position: relative;
-  z-index: 1;
+  min-width: 0;
   width: min(680px, 100%);
 }
 </style>

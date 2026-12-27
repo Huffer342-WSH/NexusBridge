@@ -1,9 +1,10 @@
-<!-- 种子状态控件将下载入口、qB 进度和暂停恢复操作合并为圆形按钮。 -->
+<!-- 种子状态控件集中展示下载入口、qB 进度和暂停恢复操作。 -->
 <script setup lang="ts">
-import { ArrowDown, ArrowUp, Check, LoaderCircle, Play, Square } from '@lucide/vue';
+import { ArrowDown, ArrowUp, LoaderCircle, Pause, RotateCw } from '@lucide/vue';
 import { computed } from 'vue';
 import { NIcon } from 'naive-ui';
 import type { Torrent } from '../../types';
+import { formatQBStateLabel } from '../../utils/labels';
 import { formatByteSize } from '../../utils/format';
 
 const props = defineProps<{
@@ -39,8 +40,8 @@ const completedSize = computed(() => {
 
 const label = computed(() => {
   if (!added.value) return '下载';
-  if (complete.value) return paused.value ? '已完成' : '做种中';
-  if (paused.value) return '继续';
+  if (paused.value) return '已暂停';
+  if (complete.value) return formatQBStateLabel(status.value?.state) || '已完成';
   return `${progress.value}%`;
 });
 
@@ -74,20 +75,20 @@ function activate() {
       :class="{ 'is-complete': complete, 'is-paused': paused, 'is-idle': !added }"
       :disabled="loading || (!added && !torrent.download_url)"
       :aria-label="actionLabel"
+      :title="actionLabel"
       @click="activate"
     >
       <span class="torrent-status-center">
         <NIcon v-if="loading" :component="LoaderCircle" class="spin" />
         <NIcon v-else-if="!added" :component="ArrowDown" />
-        <NIcon v-else-if="paused && complete" :component="Check" />
-        <NIcon v-else-if="paused" :component="Play" />
-        <NIcon v-else-if="!complete" :component="Square" />
+        <NIcon v-else-if="paused" :component="RotateCw" />
+        <NIcon v-else-if="!complete" :component="Pause" />
         <NIcon v-else :component="ArrowUp" />
       </span>
     </button>
     <span class="torrent-status-copy">
       <strong>{{ label }}</strong>
-      <small>{{ sizeLabel }}</small>
+      <small :title="sizeLabel">{{ sizeLabel }}</small>
     </span>
     <span v-if="added && !complete" class="torrent-status-progress" aria-hidden="true">
       <i :style="{ width: `${progress}%` }" />

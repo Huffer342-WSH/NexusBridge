@@ -28,10 +28,13 @@ WebUI 使用 Vue Router History 模式，浏览器版与 Wails 桌面版共享�
 
 | 存储位置 | 承载内容 | 约定 |
 | --- | --- | --- |
-| **URL 查询参数** | `/media` 的分页/站点/搜索/筛选条件、`/videos` 的来源/排序/搜索/分页、`/files` 的 `path`、`/play/*` 的 `file` 或 `path` | 默认值与无效组合自动规范化移除；筛选变化重置 `page=1`；`path` 可能暴露本机目录结构，勿公开分享 |
+| **URL 查询参数** | `/media` 的分页/站点/搜索/筛选条件、`/videos` 的来源/排序/搜索/分页、`/files` 的 `path`、`/play/*` 的 `file` 或 `path` 及返回来源 `from`、`dir`、`library_id` | 默认值与无效组合自动规范化移除；筛选变化重置 `page=1`；`path` 和 `dir` 可能暴露本机路径，勿公开分享 |
 | **浏览器 `localStorage`** | 站点页卡片布局、桌面最小宽度与移动端列数、日志视图模式、文件选择器上次目录、可调弹窗宽度、[MKV 每个视频的字幕选择](modules/subtitles.md) | 仅当前浏览器的纯界面偏好，不写入服务端数据库 |
+| **浏览器 `sessionStorage`** | 媒体库目录树展开的节点 ID（`nexusbridge.libraries.expanded`） | 限当前标签页会话，刷新保留，存储不可用时仅保留在内存中 |
 | **组件内存状态** | 设置表单草稿、Mihomo 当前实例选择、订阅与密钥输入、模板草稿和预览令牌、弹窗开关、`/files` 的目录前进/后退栈、筛选、排序和两阶段归属状态 | 不进入 URL 或浏览器持久化存储 |
 | **服务端 SQLite** | 跨客户端共享的目录收藏（`file_favorites`）、剧集最后选集、媒体库配置、站点与 qB 设置 | 通过 HTTP API 持久化 |
+
+播放地址规范化和选集切换时保留来源。`from=videos` 指向全部视频，`from=files` 携带原目录 `dir`，`from=library` 可携带来源库 `library_id`。缺省值与返回规则见[播放入口](modules/playback.md#入口与归属识别)。
 
 各功能页的交互细则由对应模块文档单源维护：
 

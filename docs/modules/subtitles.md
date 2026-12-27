@@ -61,9 +61,11 @@ Artplayer 的设置面板允许切换轨道、关闭字幕和调整时间偏移�
 
 ## ASS/SSA 浏览器渲染与回退
 
-WebUI 使用 `artplayer-plugin-jassub` 和 JASSUB/libass 渲染 ASS/SSA。Worker、标准 WASM、SIMD WASM 和默认字体随 WebUI 同源发布。
+Artplayer 适配器直接使用 `jassub` 和 libass 渲染 ASS/SSA。ESM Worker、标准 WASM、SIMD WASM 和默认字体随 WebUI 同源发布。
 
-浏览器具备 WASM、Worker 和 OffscreenCanvas 时优先加载 `rich_url`；JASSUB 初始化或运行失败时，播放器自动切回同轨 `stream_url` 的 WebVTT。当前不申请本机字体权限，也尚未提取 MKV 字体附件，因此依赖特殊内嵌字体的 ASS 可能使用默认字体替代。
+浏览器具备 WASM、Worker 和 OffscreenCanvas 时，播放器先读取并校验 `rich_url` 的响应，再将字幕文本传给 JASSUB。HTTP 错误、内容无效、读取或初始化超时、Worker 或渲染失败时，自动降级到同轨 `stream_url` 的 WebVTT。切轨会取消旧请求并释放渲染资源，更换同名外挂字幕也会重新加载字幕，保留视频实例与播放位置。
+
+当前不申请本机字体权限，也尚未提取 MKV 字体附件，因此依赖特殊内嵌字体的 ASS 可能使用默认字体替代。
 
 ## HTTP API
 

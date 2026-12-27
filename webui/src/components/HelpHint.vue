@@ -1,38 +1,34 @@
-<!-- HelpHint 将辅助说明收纳到支持悬停、点击和键盘访问的提示按钮。 -->
+<!-- 点击查看说明，选中文字时保持气泡打开。 -->
 <script setup lang="ts">
-import { CircleAlert } from '@lucide/vue';
-import { ref } from 'vue';
+import { CircleHelp } from '@lucide/vue';
+import { ref, watch } from 'vue';
 import { NButton, NIcon, NPopover } from 'naive-ui';
 withDefaults(defineProps<{ label?: string }>(), { label: '查看说明' });
-const hovered = ref(false);
-const pinned = ref(false);
-function close() {
-  hovered.value = false;
-  pinned.value = false;
-}
+const show = ref(false);
+
+watch(show, (open, _, onCleanup) => {
+  if (!open) return;
+  function closeOnEscape(event: KeyboardEvent) {
+    if (event.key !== 'Escape') return;
+    event.stopPropagation();
+    show.value = false;
+  }
+  window.addEventListener('keydown', closeOnEscape, true);
+  onCleanup(() => window.removeEventListener('keydown', closeOnEscape, true));
+});
 </script>
 <template>
   <NPopover
-    trigger="hover"
+    v-model:show="show"
+    trigger="click"
     to="body"
-    :delay="0"
-    :show="hovered || pinned"
-    @update:show="hovered = $event"
+    scrollable
     placement="top"
-    :style="{ maxWidth: 'min(360px, calc(100vw - 32px))' }"
+    :style="{ maxWidth: 'min(360px, calc(100vw - 32px))', maxHeight: '50vh' }"
   >
     <template #trigger>
-      <NButton
-        quaternary
-        circle
-        size="small"
-        :aria-label="label"
-        :aria-expanded="hovered || pinned"
-        @click="pinned ? close() : (pinned = true)"
-        @blur="close"
-        @keydown.esc.stop="close"
-      >
-        <template #icon><NIcon :component="CircleAlert" /></template>
+      <NButton quaternary circle size="small" :aria-label="label" :aria-expanded="show">
+        <template #icon><NIcon :component="CircleHelp" /></template>
       </NButton>
     </template>
     <div style="overflow-wrap: anywhere; line-height: 1.6"><slot /></div>

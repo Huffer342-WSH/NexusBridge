@@ -60,8 +60,8 @@ onBeforeUnmount(() => {
 </script>
 <template>
   <div ref="host" class="file-summary">
-    <small>{{ label }}</small
-    ><NButton secondary size="small" @click.stop="emit('open')">管理文件</NButton>
+    <small :title="label">{{ label }}</small>
+    <NButton quaternary size="small" @click.stop="emit('open')">管理文件</NButton>
   </div>
 </template>
 <style scoped>
@@ -71,6 +71,28 @@ onBeforeUnmount(() => {
   align-items: center;
   justify-content: space-between;
   color: #667085;
+  min-height: 32px;
   flex-wrap: wrap;
+  container-type: inline-size;
+}
+.file-summary small {
+  flex: 1 1 0;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.file-summary .n-button {
+  flex: none;
+}
+@container (max-width: 220px) {
+  .file-summary small {
+    height: 18px;
+    line-height: 18px;
+    flex-basis: 100%;
+  }
+  .file-summary .n-button {
+    margin-left: auto;
+  }
 }
 </style>

@@ -61,7 +61,7 @@ watch(
   align-items: center;
   justify-content: center;
   overflow: hidden;
-  border-radius: 5px;
+  border-radius: 6px;
   background: #e2e8f0;
   color: #64748b;
 }

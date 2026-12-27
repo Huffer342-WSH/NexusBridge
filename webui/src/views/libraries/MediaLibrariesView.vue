@@ -3,7 +3,6 @@
 import {
   ChevronDown,
   ChevronRight,
-  CircleAlert,
   Edit3,
   Film,
   FolderOpen,
@@ -13,7 +12,7 @@ import {
   Trash2,
   X,
 } from '@lucide/vue';
-import { computed, onMounted, ref } from 'vue';
+import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue';
 import {
   NAlert,
   NButton,
@@ -24,7 +23,7 @@ import {
   NIcon,
   NInput,
   NPopconfirm,
-  NPopover,
+  NTooltip,
   NSelect,
   NSpace,
   NSpin,
@@ -44,22 +43,49 @@ import ResizableModal from '../../components/ResizableModal.vue';
 type SettingChoice = 'inherit' | 'enabled' | 'disabled';
 type LibraryRow = MediaLibrarySummary & { depth: number };
 
+type LibraryDraft = Omit<MediaLibrarySaveRequest, 'parent_id'> & { parent_id: string | null };
+const props = defineProps<{
+  editor?: { mode: 'edit' | 'child'; item: MediaLibrarySummary; libraries: MediaLibrarySummary[] };
+}>();
+const emit = defineEmits<{
+  message: [text: string, type?: 'success' | 'warning' | 'error'];
+  saved: [item: MediaLibraryDetail];
+  close: [];
+}>();
 const router = useRouter();
 const items = ref<MediaLibrarySummary[]>([]);
 const loading = ref(true);
 const error = ref('');
 const action = ref('');
 const editorOpen = ref(false);
+let editorSession = 0;
+onBeforeUnmount(() => editorSession++);
 const editorLoading = ref(false);
 const editorError = ref('');
 const editingID = ref('');
 const editingKind = ref<MediaLibraryKind>('collection');
 const pickerOpen = ref(false);
 const pickerIndex = ref(0);
-const draft = ref<MediaLibrarySaveRequest>(emptyDraft());
+const draft = ref<LibraryDraft>(emptyDraft());
 const episodeSetting = ref<SettingChoice>('inherit');
-const autoDetectSetting = ref<SettingChoice>('inherit');
-const expandedIDs = ref(new Set<string>());
+const expansionKey = 'nexusbridge.libraries.expanded';
+function readExpanded() {
+  try {
+    const saved = JSON.parse(sessionStorage.getItem(expansionKey) ?? '[]');
+    if (Array.isArray(saved)) return new Set<string>(saved.filter((id) => typeof id === 'string'));
+  } catch {
+    // 会话存储不可用时，仅在页面内保留展开状态。
+  }
+  return new Set<string>();
+}
+const expandedIDs = ref(readExpanded());
+watch(expandedIDs, (ids) => {
+  try {
+    sessionStorage.setItem(expansionKey, JSON.stringify([...ids]));
+  } catch {
+    // 存储受限不影响操作。
+  }
+});
 
 const kindOptions = [
   { label: '普通媒体库', value: 'collection' },
@@ -99,8 +125,8 @@ const rows = computed<LibraryRow[]>(() => {
   return result;
 });
 
-function emptyDraft(): MediaLibrarySaveRequest {
-  return { name: '', kind: 'collection', parent_id: '', directories: [''], settings: {} };
+function emptyDraft(): LibraryDraft {
+  return { name: '', kind: 'collection', parent_id: null, directories: [''], settings: {} };
 }
 
 function descendantIDs(parentID: string) {
@@ -147,27 +173,29 @@ function replaceSummary(detail: MediaLibraryDetail) {
 }
 
 function openCreate(kind: MediaLibraryKind = 'collection', parentID = '') {
+  if (editorLoading.value) return;
+  editorSession++;
   editingID.value = '';
   editingKind.value = kind;
-  draft.value = { ...emptyDraft(), kind, parent_id: parentID };
+  draft.value = { ...emptyDraft(), kind, parent_id: parentID || null };
   episodeSetting.value = 'inherit';
-  autoDetectSetting.value = 'inherit';
   editorError.value = '';
   editorOpen.value = true;
 }
 
 function openEdit(item: MediaLibrarySummary) {
+  if (editorLoading.value) return;
+  editorSession++;
   editingID.value = item.id;
   editingKind.value = item.kind;
   draft.value = {
     name: item.name,
     kind: item.kind,
-    parent_id: item.parent_id ?? '',
+    parent_id: item.parent_id || null,
     directories: item.directories.map((directory) => directory.path),
     settings: { ...item.settings },
   };
   episodeSetting.value = settingChoice(item.settings.episode_number_detection);
-  autoDetectSetting.value = settingChoice(item.settings.auto_detect_series);
   editorError.value = '';
   editorOpen.value = true;
 }
@@ -177,8 +205,7 @@ function addDirectory() {
 }
 
 function removeDirectory(index: number) {
-  if (draft.value.directories.length === 1) draft.value.directories[0] = '';
-  else draft.value.directories.splice(index, 1);
+  if (draft.value.directories.length > 1) draft.value.directories.splice(index, 1);
 }
 
 function browseDirectory(index: number) {
@@ -192,13 +219,13 @@ function selectDirectory(path: string) {
 
 async function saveLibrary() {
   if (editorLoading.value) return;
+  const session = editorSession;
   editorLoading.value = true;
   editorError.value = '';
-  const settings: MediaLibrarySettingsOverride = {};
+  const settings: MediaLibrarySettingsOverride = { ...draft.value.settings };
   const episode = settingValue(episodeSetting.value);
-  const autoDetect = settingValue(autoDetectSetting.value);
-  if (episode !== undefined) settings.episode_number_detection = episode;
-  if (autoDetect !== undefined) settings.auto_detect_series = autoDetect;
+  if (episode === undefined) delete settings.episode_number_detection;
+  else settings.episode_number_detection = episode;
   const payload: MediaLibrarySaveRequest = {
     name: draft.value.name.trim(),
     kind: editingID.value ? editingKind.value : draft.value.kind,
@@ -210,16 +237,26 @@ async function saveLibrary() {
     const saved = editingID.value
       ? await api.updateMediaLibrary(editingID.value, payload)
       : await api.createMediaLibrary(payload);
+    if (session !== editorSession) return;
     replaceSummary(saved);
-    if (!editingID.value && saved.parent_id) {
-      expandedIDs.value = new Set(expandedIDs.value).add(saved.parent_id);
+    const expanded = new Set(expandedIDs.value);
+    const parents = new Map(items.value.map((item) => [item.id, item.parent_id]));
+    let parent = saved.parent_id;
+    while (parent && parents.has(parent)) {
+      expanded.add(parent);
+      const next = parents.get(parent);
+      parents.delete(parent);
+      parent = next;
     }
+    expandedIDs.value = expanded;
+    emit('saved', saved);
     editorOpen.value = false;
     pickerOpen.value = false;
   } catch (reason) {
+    if (session !== editorSession) return;
     editorError.value = reason instanceof Error ? reason.message : '媒体库保存失败';
   } finally {
-    editorLoading.value = false;
+    if (session === editorSession) editorLoading.value = false;
   }
 }
 
@@ -228,16 +265,23 @@ async function scanLibrary(item: MediaLibrarySummary) {
   action.value = `scan:${item.id}`;
   error.value = '';
   try {
-    replaceSummary(await api.scanMediaLibrary(item.id));
+    const scanned = await api.scanMediaLibrary(item.id);
+    replaceSummary(scanned);
+    const partial = scanned.scan_errors.length > 0;
+    emit(
+      'message',
+      `${scanned.name} 扫描完成，${scanned.available_video_count} / ${scanned.video_count} 个媒体可用${partial ? '，部分目录无法读取' : ''}`,
+      partial ? 'warning' : 'success',
+    );
   } catch (reason) {
-    error.value = reason instanceof Error ? reason.message : '媒体库扫描失败';
+    emit('message', reason instanceof Error ? reason.message : '媒体库扫描失败', 'error');
   } finally {
     action.value = '';
   }
 }
 
 async function deleteLibrary(item: MediaLibrarySummary) {
-  if (action.value) return;
+  if (action.value || childCount(item)) return;
   action.value = `delete:${item.id}`;
   error.value = '';
   try {
@@ -280,16 +324,17 @@ function toggleExpanded(item: MediaLibrarySummary) {
   expandedIDs.value = next;
 }
 
-onMounted(loadLibraries);
+onMounted(() => {
+  if (!props.editor) return loadLibraries();
+  items.value = [...props.editor.libraries];
+  if (props.editor.mode === 'edit') openEdit(props.editor.item);
+  else openCreate('collection', props.editor.item.id);
+});
 </script>
 
 <template>
-  <section class="library-view">
+  <section v-if="!editor" class="library-view">
     <div class="library-heading">
-      <div>
-        <h1>媒体库</h1>
-        <p>像目录一样组织任意层级；点击媒体库查看它的下级和扫描媒体。</p>
-      </div>
       <NSpace>
         <NButton secondary :loading="loading" @click="loadLibraries">
           <template #icon><NIcon :component="RefreshCw" /></template>
@@ -302,43 +347,35 @@ onMounted(loadLibraries);
       </NSpace>
     </div>
 
-    <NAlert type="info" :bordered="false">
-      当前雏形先建立层级、目录和设置继承。目录监控、自动识别子剧集与字幕预处理将在后续阶段接入。
-    </NAlert>
     <NAlert v-if="error" type="error" :bordered="false">{{ error }}</NAlert>
 
     <NSpin :show="loading">
       <NEmpty v-if="!loading && !items.length" description="还没有媒体库，请先添加一个目录集合或剧集" />
-      <div v-else class="library-tree">
-        <NCard
-          v-for="item in rows"
-          :key="item.id"
-          :bordered="false"
-          class="library-row"
-          :style="{ '--library-depth': item.depth }"
-        >
+      <NCard v-else class="library-tree" :bordered="false">
+        <div v-for="item in rows" :key="item.id" class="library-row" :style="{ '--library-depth': item.depth }">
           <div class="library-row-main">
-            <div class="library-indent" />
-            <button
-              v-if="childCount(item)"
-              class="library-expander"
-              type="button"
-              :aria-label="isExpanded(item) ? `收起 ${item.name}` : `展开 ${item.name}`"
-              :aria-expanded="isExpanded(item)"
-              @click="toggleExpanded(item)"
-            >
-              <NIcon :component="isExpanded(item) ? ChevronDown : ChevronRight" size="18" />
-            </button>
-            <span v-else class="library-expander-spacer" />
-            <NIcon :component="item.kind === 'series' ? Film : FolderTree" size="22" />
-            <button class="library-title" type="button" @click="openLibrary(item)">
-              <strong>{{ item.name }}</strong>
-              <small>
-                {{ item.available_video_count }} / {{ item.video_count }} 个媒体可用 · {{ childCount(item) }} 个下级
-                <template v-if="parentName(item)"> · 属于 {{ parentName(item) }}</template>
-              </small>
-            </button>
-            <NSpace>
+            <div class="library-identity">
+              <button
+                v-if="childCount(item)"
+                class="library-expander"
+                type="button"
+                :aria-label="isExpanded(item) ? `收起 ${item.name}` : `展开 ${item.name}`"
+                :aria-expanded="isExpanded(item)"
+                @click="toggleExpanded(item)"
+              >
+                <NIcon :component="isExpanded(item) ? ChevronDown : ChevronRight" size="18" />
+              </button>
+              <span v-else class="library-expander-spacer" />
+              <button class="library-title" type="button" @click="openLibrary(item)">
+                <NIcon :component="item.kind === 'series' ? Film : FolderTree" size="22" />
+                <strong>{{ item.name }}</strong>
+                <small>
+                  {{ item.available_video_count }} / {{ item.video_count }} 个媒体可用 · {{ childCount(item) }} 个下级
+                  <template v-if="parentName(item)"> · 属于 {{ parentName(item) }}</template>
+                </small>
+              </button>
+            </div>
+            <div class="library-row-actions">
               <NButton v-if="item.kind !== 'series'" size="small" secondary @click="openCreate('collection', item.id)">
                 新增下级
               </NButton>
@@ -354,114 +391,114 @@ onMounted(loadLibraries);
                 @click="scanLibrary(item)"
               >
                 <template #icon><NIcon :component="RefreshCw" /></template>
-                重扫
+                重新扫描
               </NButton>
-              <NPopconfirm positive-text="仅删除配置" negative-text="取消" @positive-click="deleteLibrary(item)">
+              <NTooltip v-if="childCount(item)">
+                <template #trigger>
+                  <span tabindex="0" aria-label="请先删除下级媒体库">
+                    <NButton size="small" type="error" secondary disabled style="pointer-events: none">
+                      <template #icon><NIcon :component="Trash2" /></template>删除
+                    </NButton>
+                  </span>
+                </template>
+                请先删除下级媒体库
+              </NTooltip>
+              <NPopconfirm v-else positive-text="仅删除配置" negative-text="取消" @positive-click="deleteLibrary(item)">
                 <template #trigger>
                   <NButton size="small" type="error" secondary :disabled="Boolean(action)">
                     <template #icon><NIcon :component="Trash2" /></template>
                     删除
                   </NButton>
                 </template>
-                有子媒体库的节点不能删除；不会删除目录或媒体文件。
+                仅删除该媒体库配置，不会删除本地目录和媒体文件。
               </NPopconfirm>
-            </NSpace>
+            </div>
           </div>
           <div class="library-row-details">
             <span v-for="directory in item.directories" :key="directory.path" :title="directory.path">
-              <NIcon :component="FolderOpen" size="15" />{{ directory.path }}
+              <NIcon :component="FolderOpen" size="15" /><span>{{ directory.path }}</span>
             </span>
           </div>
-        </NCard>
-      </div>
-    </NSpin>
-
-    <ResizableModal
-      v-model:show="editorOpen"
-      :title="editingID ? '编辑媒体库' : '新增媒体库'"
-      storage-key="nexusbridge:dialog-width:media-library-editor"
-      :default-width="620"
-      :min-width="500"
-      :max-width="920"
-    >
-      <NAlert v-if="editorError" type="error" :bordered="false" class="library-editor-error">
-        {{ editorError }}
-      </NAlert>
-      <NForm @submit.prevent="saveLibrary">
-        <NFormItem label="名称">
-          <NInput v-model:value="draft.name" placeholder="例如：视频 / 彻夜之歌 第二季" />
-        </NFormItem>
-        <NFormItem label="用途">
-          <NSelect v-model:value="draft.kind" :options="kindOptions" :disabled="Boolean(editingID)" />
-        </NFormItem>
-        <NFormItem label="父媒体库">
-          <NSelect
-            v-model:value="draft.parent_id"
-            :options="parentOptions"
-            clearable
-            placeholder="不选择表示根媒体库"
-          />
-        </NFormItem>
-        <NFormItem label="目录">
-          <div class="library-directory-editor">
-            <div v-for="(_, index) in draft.directories" :key="index" class="library-directory-field">
-              <NInput v-model:value="draft.directories[index]" placeholder="本机绝对目录路径" />
-              <div class="library-directory-actions">
-                <NButton secondary @click="browseDirectory(index)">
-                  <template #icon><NIcon :component="FolderOpen" /></template>
-                  选择
-                </NButton>
-                <NButton quaternary circle :aria-label="`删除第 ${index + 1} 个目录`" @click="removeDirectory(index)">
-                  <template #icon><NIcon :component="X" /></template>
-                </NButton>
-              </div>
-            </div>
-            <NButton block secondary @click="addDirectory">
-              <template #icon><NIcon :component="Plus" /></template>
-              添加目录
-            </NButton>
-          </div>
-        </NFormItem>
-        <NFormItem label="集数识别">
-          <NSelect v-model:value="episodeSetting" :options="settingOptions" />
-        </NFormItem>
-        <NFormItem label="自动发现子剧集">
-          <NSelect v-model:value="autoDetectSetting" :options="settingOptions" />
-        </NFormItem>
-        <div class="library-editor-footer">
-          <NPopover trigger="click" placement="top-start">
-            <template #trigger>
-              <NButton quaternary circle aria-label="查看媒体库填写提示">
-                <template #icon><NIcon :component="CircleAlert" /></template>
-              </NButton>
-            </template>
-            <div class="library-editor-help">
-              普通媒体库可以包含下级；剧集不能作为父媒体库。子目录必须位于父目录内。继承项会沿父链取最近的显式设置；自动发现目前只保存设置，不执行后台任务。
-            </div>
-          </NPopover>
-          <div class="library-editor-actions">
-            <NButton @click="editorOpen = false">取消</NButton>
-            <NButton type="primary" attr-type="submit" :loading="editorLoading">保存</NButton>
-          </div>
         </div>
-      </NForm>
-    </ResizableModal>
-
-    <FilePickerDialog
-      v-model:show="pickerOpen"
-      mode="directory"
-      title="选择媒体库目录"
-      :initial-path="draft.directories[pickerIndex] ?? ''"
-      selectable
-      @select="selectDirectory"
-    />
+      </NCard>
+    </NSpin>
   </section>
+
+  <ResizableModal
+    v-model:show="editorOpen"
+    :mask-closable="!editorLoading"
+    :close-on-esc="!editorLoading"
+    :closable="!editorLoading"
+    @after-leave="emit('close')"
+    :title="editingID ? '编辑媒体库' : '新增媒体库'"
+    storage-key="nexusbridge:dialog-width:media-library-editor"
+    :default-width="620"
+    :min-width="500"
+    :max-width="920"
+  >
+    <NAlert v-if="editorError" type="error" :bordered="false" class="library-editor-error">
+      {{ editorError }}
+    </NAlert>
+    <NForm :disabled="editorLoading" @submit.prevent="saveLibrary">
+      <NFormItem label="名称">
+        <NInput v-model:value="draft.name" placeholder="例如：视频 / 彻夜之歌 第二季" />
+      </NFormItem>
+      <NFormItem label="用途">
+        <NSelect v-model:value="draft.kind" :options="kindOptions" :disabled="editorLoading || Boolean(editingID)" />
+      </NFormItem>
+      <NFormItem label="父媒体库" feedback="剧集不能作为父媒体库。">
+        <NSelect v-model:value="draft.parent_id" :options="parentOptions" clearable placeholder="不选择表示根媒体库" />
+      </NFormItem>
+      <NFormItem label="目录" :feedback="draft.parent_id ? '子目录必须位于父媒体库的目录内。' : undefined">
+        <div class="library-directory-editor">
+          <div v-for="(_, index) in draft.directories" :key="index" class="library-directory-field">
+            <NInput v-model:value="draft.directories[index]" placeholder="本机绝对目录路径" />
+            <div class="library-directory-actions">
+              <NButton secondary @click="browseDirectory(index)">
+                <template #icon><NIcon :component="FolderOpen" /></template>
+                选择
+              </NButton>
+              <NButton
+                v-if="draft.directories.length > 1"
+                quaternary
+                :aria-label="`删除第 ${index + 1} 个目录`"
+                @click="removeDirectory(index)"
+              >
+                <template #icon><NIcon :component="X" /></template>
+              </NButton>
+            </div>
+          </div>
+          <NButton block secondary @click="addDirectory">
+            <template #icon><NIcon :component="Plus" /></template>
+            添加目录
+          </NButton>
+        </div>
+      </NFormItem>
+      <NFormItem label="集数识别">
+        <NSelect v-model:value="episodeSetting" :options="settingOptions" />
+      </NFormItem>
+      <div class="library-editor-actions">
+        <NButton :disabled="editorLoading" @click="editorOpen = false">取消</NButton>
+        <NButton type="primary" attr-type="submit" :loading="editorLoading">保存</NButton>
+      </div>
+    </NForm>
+  </ResizableModal>
+
+  <FilePickerDialog
+    v-model:show="pickerOpen"
+    mode="directory"
+    title="选择媒体库目录"
+    :initial-path="draft.directories[pickerIndex] ?? ''"
+    selectable
+    @select="selectDirectory"
+  />
 </template>
 
 <style scoped>
 .library-view,
 .library-directory-editor {
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
   gap: 14px;
 }
 
@@ -469,45 +506,42 @@ onMounted(loadLibraries);
   width: 100%;
 }
 
-.library-tree {
-  display: grid;
-  gap: 0;
+.library-tree :deep(.n-card__content) {
+  padding: 0 16px;
 }
-
 .library-heading,
+.library-editor-actions,
 .library-row-main,
-.library-editor-actions {
+.library-identity,
+.library-row-actions {
   display: flex;
   align-items: center;
-  gap: 10px;
+  gap: 8px;
 }
-
-.library-heading {
-  justify-content: space-between;
+.library-heading,
+.library-editor-actions,
+.library-row-actions {
+  justify-content: flex-end;
+  flex-wrap: wrap;
 }
-
-.library-heading h1,
-.library-heading p {
-  margin: 0;
+.library-row {
+  --indent: calc(min(var(--library-depth), 8) * 28px);
+  padding: 14px 0;
 }
-
-.library-heading p {
-  margin-top: 4px;
-  color: #667085;
+.library-row-main {
+  flex-wrap: wrap;
+  padding-left: var(--indent);
 }
-
-.library-row :deep(.n-card__content) {
-  display: grid;
-  gap: 10px;
+.library-identity {
+  flex: 1 1 280px;
+  min-width: 0;
 }
-
+.library-row-actions {
+  margin-left: auto;
+  max-width: 100%;
+}
 .library-row + .library-row {
   border-top: 1px solid #edf0f4;
-}
-
-.library-indent {
-  width: calc(var(--library-depth) * 28px);
-  flex: none;
 }
 
 .library-expander,
@@ -532,8 +566,21 @@ onMounted(loadLibraries);
   background: #f2f4f7;
 }
 
+.library-title:hover,
+.library-expander:hover {
+  color: #1d4ed8;
+}
+.library-title:focus-visible,
+.library-expander:focus-visible {
+  outline: 2px solid #2563eb;
+  outline-offset: 2px;
+}
 .library-title {
   display: grid;
+  grid-template-columns: 22px minmax(0, 1fr);
+  align-items: center;
+  column-gap: 8px;
+  overflow-wrap: anywhere;
   min-width: 0;
   flex: 1;
   border: 0;
@@ -544,6 +591,9 @@ onMounted(loadLibraries);
   cursor: pointer;
 }
 
+.library-title > .n-icon {
+  grid-row: span 2;
+}
 .library-title small,
 .library-row-details {
   color: #667085;
@@ -552,15 +602,19 @@ onMounted(loadLibraries);
 .library-row-details {
   display: grid;
   gap: 5px;
-  padding-left: calc(var(--library-depth) * 28px + 70px);
+  margin-top: 8px;
+  padding-left: calc(var(--indent) + 66px);
+  grid-template-columns: minmax(0, 1fr);
   font-size: 12px;
 }
 
-.library-row-details span {
+.library-row-details > span {
   display: flex;
   min-width: 0;
   align-items: center;
   gap: 6px;
+}
+.library-row-details span span {
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
@@ -568,6 +622,7 @@ onMounted(loadLibraries);
 
 .library-directory-field {
   display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
   gap: 8px;
 }
 
@@ -586,31 +641,23 @@ onMounted(loadLibraries);
   margin-bottom: 12px;
 }
 
-.library-editor-footer {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  margin-top: 16px;
-}
-
-.library-editor-help {
-  max-width: 380px;
-  line-height: 1.6;
-}
-
-@media (max-width: 760px) {
-  .library-heading,
+@media (max-width: 720px) {
+  .library-row {
+    --indent: calc(min(var(--library-depth), 4) * 14px);
+  }
   .library-row-main {
-    align-items: stretch;
-    flex-direction: column;
-  }
-
-  .library-indent {
-    display: none;
-  }
-
-  .library-row-details {
     padding-left: 0;
+  }
+  .library-identity {
+    flex-basis: 100%;
+    padding-left: var(--indent);
+  }
+  .library-row-details {
+    padding-left: var(--indent);
+  }
+  .library-row-actions {
+    margin-left: var(--indent);
+    justify-content: flex-start;
   }
 }
 </style>

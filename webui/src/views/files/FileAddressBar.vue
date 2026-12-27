@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { ChevronRight, Pencil, RefreshCw, Star } from '@lucide/vue';
+import { ChevronRight, Pencil, RefreshCw, Star, X } from '@lucide/vue';
 import { computed, nextTick, ref, useTemplateRef, watch } from 'vue';
 import { NButton, NIcon, NInput } from 'naive-ui';
 import { breadcrumbs } from './filePaths';
@@ -34,25 +34,28 @@ async function edit() {
   input.value?.select();
 }
 
-function submit(event: KeyboardEvent) {
-  if (event.isComposing) return;
+function submit(event?: KeyboardEvent) {
+  if (event?.isComposing) return;
   editing.value = false;
   emit('navigate', draft.value.trim());
 }
 </script>
 
 <template>
-  <div class="file-address">
-    <NInput
-      v-if="editing"
-      ref="input"
-      v-model:value="draft"
-      placeholder="输入本机完整目录路径"
-      :input-props="{ 'aria-label': '目录路径' }"
-      @keydown.enter="submit"
-      @keydown.esc="editing = false"
-      @blur="editing = false"
-    />
+  <div class="file-address" @keydown.esc="editing = false">
+    <template v-if="editing">
+      <NInput
+        ref="input"
+        v-model:value="draft"
+        placeholder="输入本机完整目录路径"
+        :input-props="{ 'aria-label': '目录路径' }"
+        @keydown.enter="submit"
+      />
+      <NButton size="small" type="primary" text class="go-button" @mousedown.prevent @click="submit()">转到</NButton>
+      <NButton quaternary size="small" aria-label="取消编辑路径" title="取消编辑路径" @click="editing = false">
+        <template #icon><NIcon :component="X" /></template>
+      </NButton>
+    </template>
     <template v-else>
       <nav ref="trail" class="file-crumbs" aria-label="目录路径" @click="edit">
         <template v-for="(item, index) in crumbs" :key="item.path">
@@ -110,6 +113,9 @@ function submit(event: KeyboardEvent) {
 .file-crumbs {
   flex: 1;
   min-width: 0;
+}
+.go-button {
+  padding-inline: 8px;
 }
 .file-crumbs {
   align-self: stretch;

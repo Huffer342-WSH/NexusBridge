@@ -1,9 +1,8 @@
-<!-- 媒体快捷设置以右下角浮动按钮管理布局与卡片标题展示。 -->
 <script setup lang="ts">
-import { LayoutGrid, List, SlidersHorizontal } from '@lucide/vue';
-import { NButton, NButtonGroup, NIcon, NPopover, NSelect, NSlider } from 'naive-ui';
+import { SlidersHorizontal } from '@lucide/vue';
+import { NButton, NIcon, NPopover, NRadioButton, NRadioGroup, NSelect, NSlider, NTooltip } from 'naive-ui';
 import { MEDIA_DISPLAY_LIMITS } from '../../composables/useMediaDisplaySettings';
-import type { MediaDisplaySettings, MediaLayout, MediaTitleMode } from '../../composables/useMediaDisplaySettings';
+import type { MediaDisplaySettings, MediaTitleMode } from '../../composables/useMediaDisplaySettings';
 
 const props = defineProps<{ modelValue: MediaDisplaySettings; mobile: boolean }>();
 const emit = defineEmits<{ 'update:modelValue': [value: MediaDisplaySettings] }>();
@@ -20,8 +19,12 @@ function updateSetting<K extends keyof MediaDisplaySettings>(key: K, value: Medi
 }
 
 /** 更新媒体布局模式。 */
-function updateLayout(value: MediaLayout) {
-  updateSetting('layout', value);
+function updateLayout(value: unknown) {
+  if (value === 'card' || value === 'list') updateSetting('layout', value);
+}
+
+function updateColumns(value: unknown) {
+  if (value === 1 || value === 2) updateSetting('mobileColumns', value);
 }
 
 /** 更新卡片标题展示模式。 */
@@ -32,67 +35,78 @@ function updateTitleMode(value: MediaTitleMode) {
 
 <template>
   <div class="media-quick-settings">
-    <NPopover trigger="click" placement="top-end" style="width: min(320px, calc(100vw - 40px))">
+    <NPopover trigger="click" placement="bottom-end" style="width: min(320px, calc(100vw - 40px))">
       <template #trigger>
-        <NButton type="primary" circle size="large" aria-label="打开媒体快捷设置" class="media-settings-trigger">
-          <template #icon><NIcon :component="SlidersHorizontal" /></template>
-        </NButton>
+        <NTooltip>
+          <template #trigger>
+            <NButton secondary aria-label="展示设置" class="media-settings-trigger">
+              <template #icon><NIcon :component="SlidersHorizontal" /></template>
+            </NButton>
+          </template>
+          展示设置
+        </NTooltip>
       </template>
       <div class="media-settings-panel">
         <div>
           <strong>展示形式</strong>
-          <NButtonGroup class="media-layout-buttons">
-            <NButton :type="modelValue.layout === 'list' ? 'primary' : 'default'" @click="updateLayout('list')">
-              <template #icon><NIcon :component="List" /></template>列表
-            </NButton>
-            <NButton :type="modelValue.layout === 'card' ? 'primary' : 'default'" @click="updateLayout('card')">
-              <template #icon><NIcon :component="LayoutGrid" /></template>卡片
-            </NButton>
-          </NButtonGroup>
+          <NRadioGroup
+            class="media-layout-buttons"
+            :value="modelValue.layout"
+            aria-label="展示形式"
+            @update:value="updateLayout"
+          >
+            <NRadioButton value="list">列表</NRadioButton>
+            <NRadioButton value="card">卡片</NRadioButton>
+          </NRadioGroup>
         </div>
         <template v-if="modelValue.layout === 'card'">
           <div v-if="mobile">
             <strong>卡片大小</strong>
-            <NButtonGroup class="media-layout-buttons">
-              <NButton
-                v-for="columns in [1, 2] as const"
-                :key="columns"
-                :type="modelValue.mobileColumns === columns ? 'primary' : 'default'"
-                :aria-pressed="modelValue.mobileColumns === columns"
-                @click="updateSetting('mobileColumns', columns)"
-              >
-                {{ columns === 1 ? '大卡片 · 单列' : '小卡片 · 双列' }}
-              </NButton>
-            </NButtonGroup>
+            <NRadioGroup
+              class="media-layout-buttons"
+              :value="modelValue.mobileColumns"
+              aria-label="卡片大小"
+              @update:value="updateColumns"
+            >
+              <NRadioButton :value="1">大卡片 · 单列</NRadioButton>
+              <NRadioButton :value="2">小卡片 · 双列</NRadioButton>
+            </NRadioGroup>
           </div>
-          <label v-else>
-            <span>卡片最小宽度 {{ modelValue.cardMinWidth }}px</span>
+          <div v-else>
+            <strong>卡片最小宽度 {{ modelValue.cardMinWidth }}px</strong>
             <NSlider
+              aria-label="卡片最小宽度"
               :value="modelValue.cardMinWidth"
               :min="MEDIA_DISPLAY_LIMITS.cardMinWidth.min"
               :max="MEDIA_DISPLAY_LIMITS.cardMinWidth.max"
               :step="MEDIA_DISPLAY_LIMITS.cardMinWidth.step"
               @update:value="updateSetting('cardMinWidth', $event)"
             />
-          </label>
-          <label>
-            <span>标题展示</span>
-            <NSelect :value="modelValue.titleMode" :options="titleModeOptions" @update:value="updateTitleMode" />
-          </label>
-          <label v-if="modelValue.titleMode !== 'full'">
-            <span
+          </div>
+          <div>
+            <strong>标题展示</strong>
+            <NSelect
+              aria-label="标题展示"
+              :value="modelValue.titleMode"
+              :options="titleModeOptions"
+              @update:value="updateTitleMode"
+            />
+          </div>
+          <div v-if="modelValue.titleMode !== 'full'">
+            <strong
               >{{ modelValue.titleMode === 'truncate' ? '截断行数' : '滚动区域行数' }}：{{
                 modelValue.titleLines
-              }}</span
+              }}</strong
             >
             <NSlider
+              :aria-label="modelValue.titleMode === 'truncate' ? '截断行数' : '滚动区域行数'"
               :value="modelValue.titleLines"
               :min="MEDIA_DISPLAY_LIMITS.titleLines.min"
               :max="MEDIA_DISPLAY_LIMITS.titleLines.max"
               :step="MEDIA_DISPLAY_LIMITS.titleLines.step"
               @update:value="updateSetting('titleLines', $event)"
             />
-          </label>
+          </div>
         </template>
       </div>
     </NPopover>

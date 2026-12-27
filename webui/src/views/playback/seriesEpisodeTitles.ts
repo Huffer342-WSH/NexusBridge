@@ -2,7 +2,7 @@ import type { SeriesVideo } from '../../types';
 
 /** 按目录去掉剧集文件名中的公共片段，为选集列表提取区分标题。 */
 export function analyzeSeriesEpisodeTitles(files: SeriesVideo[]) {
-  const result = new Map<string, string>();
+  const result = new Map(files.map((file) => [file.path, file.name]));
   const groups = new Map<string, SeriesVideo[]>();
   for (const file of files) {
     if (!file.episode_label || file.episode_number === undefined) continue;

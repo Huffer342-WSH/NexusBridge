@@ -15,14 +15,17 @@ import {
   NRadioButton,
   NSpace,
   NTag,
+  NTooltip,
 } from 'naive-ui';
 import { useRoute, useRouter } from 'vue-router';
 import { api } from '../../api';
+import { formatQBStateLabel } from '../../utils/labels';
 import type {
   FileBrowseResult,
   FileEntry,
   FileFavorite,
   RecoveryPreview,
+  RecoveryResult,
   Site,
   TorrentSizeIndexStatus,
 } from '../../types';
@@ -41,8 +44,8 @@ const taskDialog = useTemplateRef('taskDialog');
 const recoveryDialog = useTemplateRef('recoveryDialog');
 const scanDialog = useTemplateRef('scanDialog');
 
-function openRecovery(path: string, preview?: RecoveryPreview) {
-  void recoveryDialog.value?.open(path, preview);
+function openRecovery(path: string, preview?: RecoveryPreview, result?: RecoveryResult) {
+  void recoveryDialog.value?.open(path, preview, result);
 }
 
 const route = useRoute();
@@ -57,6 +60,14 @@ const ownershipReady = computed(
 const browseError = ref('');
 let browseSeq = 0;
 const menuVisible = ref(false);
+watch(menuVisible, (visible, _, onCleanup) => {
+  if (!visible) return;
+  function closeOnEscape(event: KeyboardEvent) {
+    if (event.key === 'Escape') menuVisible.value = false;
+  }
+  window.addEventListener('keydown', closeOnEscape, true);
+  onCleanup(() => window.removeEventListener('keydown', closeOnEscape, true));
+});
 const menuX = ref(0);
 const menuY = ref(0);
 const contextPath = ref('');
@@ -68,6 +79,13 @@ const sizeIndex = ref<TorrentSizeIndexStatus | null>(null);
 const sizeIndexLoading = ref(false);
 const sizeIndexError = ref('');
 const sizeIndexReady = computed(() => !!sizeIndex.value && sizeIndex.value.pending === 0 && !sizeIndexError.value);
+const scanDisabledReason = computed(() => {
+  if (!browser.value.path) return '请先进入具体目录';
+  if (browsing.value || syncing.value || browser.value.qb_syncing) return '请等待目录和 qB 任务同步完成';
+  if (!browser.value.qb_connected) return '连接 qB 后可扫描丢失任务';
+  if (!sizeIndex.value && !sizeIndexError.value) return '正在读取 Torrent 大小索引';
+  return '';
+});
 
 const favoritesDialog = useTemplateRef('favoritesDialog');
 const favorites = ref<FileFavorite[]>([]);
@@ -329,7 +347,8 @@ function activateEntry(entry: FileEntry) {
 }
 
 function playbackHref(entry: FileEntry) {
-  return router.resolve({ name: 'playback-file', query: { path: entry.path } }).href;
+  return router.resolve({ name: 'playback-file', query: { path: entry.path, from: 'files', dir: browser.value.path } })
+    .href;
 }
 
 function openPlayback(entry: FileEntry) {
@@ -447,14 +466,21 @@ onBeforeUnmount(() => {
         @toggle="toggleFavorite(browser.path)"
         @refresh="browse(browser.path, 'refresh')"
       />
-      <NButton
-        class="file-scan-button"
-        :disabled="!ownershipReady || !browser.path || (!sizeIndex && !sizeIndexError)"
-        @click="scanDialog?.open()"
-      >
-        <template #icon><NIcon :component="Search" /></template>
-        扫描丢失任务
-      </NButton>
+      <NTooltip :disabled="!scanDisabledReason">
+        <template #trigger>
+          <span class="file-scan-button">
+            <NButton
+              :disabled="!!scanDisabledReason"
+              :aria-description="scanDisabledReason || undefined"
+              @click="scanDialog?.open()"
+            >
+              <template #icon><NIcon :component="Search" /></template>
+              扫描丢失任务
+            </NButton>
+          </span>
+        </template>
+        {{ scanDisabledReason }}
+      </NTooltip>
       <NDropdown trigger="click" placement="bottom-end" :options="tools" @select="handleTool">
         <NButton class="file-tools" aria-label="文件工具" title="文件工具">
           <template #icon><NIcon :component="MoreHorizontal" /></template>
@@ -547,10 +573,22 @@ onBeforeUnmount(() => {
             :media-type="entry.media_type"
           />
           <NIcon v-else :component="entry.is_dir ? Folder : File" :class="entry.is_dir ? 'folder-icon' : 'file-icon'" />
-          <span :title="entry.path">{{ entry.name }}</span>
+          <button
+            v-if="entry.is_dir"
+            type="button"
+            class="directory-name"
+            :title="entry.path"
+            @click="$event.detail < 2 && browse(entry.path)"
+            @dblclick.stop
+          >
+            {{ entry.name }}
+          </button>
+          <span v-else :title="entry.path">{{ entry.name }}</span>
         </div>
-        <span class="file-size">{{ entry.is_dir ? '—' : formatBytes(entry.size) }}</span>
-        <span class="file-date">{{ formatDate(entry.modified_at) }}</span>
+        <div class="file-metadata">
+          <span class="file-size">{{ entry.is_dir ? '—' : formatBytes(entry.size) }}</span>
+          <span class="file-date">{{ formatDate(entry.modified_at) }}</span>
+        </div>
         <div class="qb-badges" @dblclick.stop>
           <NTag
             v-if="entry.qb_tasks.length"
@@ -569,26 +607,31 @@ onBeforeUnmount(() => {
             </template>
             <template v-else>
               {{ entry.is_dir ? '目录包含' : '文件匹配' }} · {{ entry.qb_tasks[0].category || '无分类' }} ·
-              {{ entry.qb_tasks[0].state }}
+              {{ formatQBStateLabel(entry.qb_tasks[0].state) }}
             </template>
           </NTag>
           <span v-else>{{ syncing ? '同步中' : browser.qb_connected ? '未关联' : '关联未知' }}</span>
         </div>
         <div class="file-actions" @dblclick.stop>
-          <a
+          <NButton
             v-if="entry.media_type"
-            class="file-play-link"
+            tag="a"
+            quaternary
+            circle
+            size="small"
+            title="播放"
             :href="playbackHref(entry)"
             target="_blank"
             rel="noopener noreferrer"
             aria-label="播放"
           >
-            <NIcon :component="Play" />
-          </a>
+            <template #icon><NIcon :component="Play" /></template>
+          </NButton>
           <NButton
             v-if="entry.is_dir || entry.media_type || ownershipReady"
             quaternary
             circle
+            size="small"
             aria-label="更多操作"
             @click="showContextMenu($event, entry)"
           >
@@ -620,10 +663,12 @@ onBeforeUnmount(() => {
       :sites="sites"
       :size-index-ready="sizeIndexReady"
       :refresh="refresh"
+      @processed="(path, result) => scanDialog?.recordRecovery(path, result)"
       @message="emit('message', $event)"
     />
     <RecoveryScanDialog
       ref="scanDialog"
+      :sites="sites"
       :path="browser.path"
       :size-index="sizeIndex"
       :size-index-ready="sizeIndexReady"
@@ -703,6 +748,9 @@ onBeforeUnmount(() => {
 .file-header :deep(.n-icon) {
   margin-left: 4px;
 }
+.file-metadata {
+  display: contents;
+}
 .file-size,
 .file-date,
 .qb-badges {
@@ -735,10 +783,26 @@ onBeforeUnmount(() => {
 .file-name > :deep(.media-thumbnail) {
   margin-block: 5px;
 }
-.file-name > span:last-child {
+.file-name > :last-child {
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
+}
+.directory-name {
+  justify-self: start;
+  max-width: 100%;
+  padding: 6px 0;
+  border: 0;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+.directory-name:hover,
+.directory-name:focus-visible {
+  color: #1d4ed8;
+  text-decoration: underline;
 }
 .folder-icon {
   color: #f59e0b;
@@ -770,24 +834,10 @@ onBeforeUnmount(() => {
   align-items: center;
   gap: 4px;
 }
-.file-actions :deep(.n-button),
-.file-play-link {
+.file-actions :deep(.n-button) {
   width: var(--file-action-size);
   height: var(--file-action-size);
   font-size: 20px;
-}
-.file-play-link {
-  display: inline-grid;
-  place-items: center;
-  color: #2563eb;
-  border-radius: 6px;
-}
-.file-play-link:hover {
-  color: #1d4ed8;
-  background: #eff6ff;
-}
-.file-play-link:active {
-  color: #1e40af;
 }
 .size-index-alert :deep(.n-alert-body__content) {
   width: 100%;
@@ -808,12 +858,14 @@ onBeforeUnmount(() => {
     padding: 8px 0;
   }
   .file-actions {
-    grid-area: 1 / 2 / 3 / 3;
+    grid-area: 1 / 2 / 4 / 3;
   }
-  .file-date,
-  .file-size {
-    display: none;
+  .file-metadata {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0 8px;
   }
+  .file-metadata,
   .qb-badges {
     grid-column: 1;
     padding-left: 82px;
@@ -829,6 +881,8 @@ onBeforeUnmount(() => {
   }
   .file-scan-button {
     justify-self: end;
+  }
+  .file-scan-button :deep(.n-button) {
     padding-inline: 8px;
   }
   .file-search {
@@ -842,10 +896,11 @@ onBeforeUnmount(() => {
   .file-actions {
     gap: 0;
   }
+  .file-metadata,
   .qb-badges {
     padding-left: 0;
   }
-  .file-name > span:last-child {
+  .file-name > :last-child {
     white-space: normal;
     overflow-wrap: anywhere;
   }

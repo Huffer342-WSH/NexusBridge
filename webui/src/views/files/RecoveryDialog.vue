@@ -4,11 +4,13 @@ import { computed, ref, watch } from 'vue';
 import {
   NAlert,
   NButton,
+  NEmpty,
   NForm,
   NFormItem,
   NIcon,
   NInput,
   NModal,
+  NRadio,
   NRadioButton,
   NRadioGroup,
   NSelect,
@@ -16,10 +18,11 @@ import {
   NTag,
 } from 'naive-ui';
 import { api } from '../../api';
+import { formatQBStateLabel, formatRecoverySourceLabel, resolveSiteName } from '../../utils/labels';
 import type { QBCategory, RecoveryMatch, RecoveryPreview, RecoveryResult, RecoverySearchMode, Site } from '../../types';
 
 const props = defineProps<{ sites: Site[]; sizeIndexReady: boolean; refresh: () => Promise<boolean> }>();
-const emit = defineEmits<{ message: [value: string] }>();
+const emit = defineEmits<{ message: [value: string]; processed: [path: string, result: RecoveryResult | null] }>();
 
 const recoveryOpen = ref(false);
 const recoveryPath = ref('');
@@ -63,7 +66,7 @@ const searchWarnings = computed(() =>
   (recoveryPreview.value?.search_attempts ?? [])
     .filter((attempt) => attempt.status === 'failed' || attempt.error || attempt.files_failed > 0)
     .map((attempt) => {
-      const site = props.sites.find((site) => site.id === attempt.site_id)?.name || attempt.site_id;
+      const site = resolveSiteName(attempt.site_id, props.sites);
       const reason =
         attempt.error || (attempt.files_failed > 0 ? `${attempt.files_failed} 个种子文件获取失败` : '站点搜索失败');
       return `${site}：${reason}`;
@@ -101,7 +104,7 @@ async function loadCategories() {
   }
 }
 
-async function openRecovery(path: string, existingPreview?: RecoveryPreview) {
+async function openRecovery(path: string, existingPreview?: RecoveryPreview, result?: RecoveryResult) {
   clearPreview();
   recoveryPath.value = path;
   recoveryMode.value = existingPreview?.search_mode === 'database' ? 'database' : 'database_then_site';
@@ -109,17 +112,15 @@ async function openRecovery(path: string, existingPreview?: RecoveryPreview) {
   torrentURL.value = '';
   recoveryCategory.value = existingPreview?.category ?? null;
   recoveryPreview.value = existingPreview ?? null;
+  recoveryResult.value = result ?? null;
+  recoveryError.value = result?.verification_error || '';
   selectedMatchKey.value = existingPreview?.matches.length === 1 ? matchKey(existingPreview.matches[0]) : '';
   recoveryOpen.value = true;
   await loadCategories();
 }
 
 async function previewRecovery() {
-  if (!recoveryPath.value) return;
-  if (recoveryNeedsIndex.value && !props.sizeIndexReady) {
-    recoveryError.value = '数据库大小索引尚未就绪，请先手动重建一次；仅站点网页和直接 URL 不受影响。';
-    return;
-  }
+  if (!recoveryPath.value || (recoveryNeedsIndex.value && !props.sizeIndexReady)) return;
   clearPreview();
   const seq = previewSeq;
   const requestedCategory = recoveryCategory.value;
@@ -160,6 +161,7 @@ async function recover() {
       category: recoveryCategory.value || undefined,
     });
     recoveryResult.value = result;
+    emit('processed', recoveryPath.value, result);
     if (result.started) {
       emit('message', `校验通过并已开始做种：${result.match.original_name}，分类 ${result.category || '默认'}`);
       recoveryOpen.value = false;
@@ -175,11 +177,13 @@ async function recover() {
 }
 
 async function controlFailedRecovery(action: 'start' | 'delete') {
-  const hash = recoveryResult.value?.qb_status.hash;
-  if (!hash || recoveryActioning.value) return;
+  const result = recoveryResult.value;
+  if (!result?.qb_status.hash || recoveryActioning.value) return;
+  const hash = result.qb_status.hash;
   recoveryActioning.value = true;
   try {
     await api.controlRecoveryTorrent(hash, action);
+    emit('processed', recoveryPath.value, action === 'start' ? { ...result, started: true } : null);
     emit('message', action === 'start' ? `已按用户选择启动任务 ${hash}` : `已删除任务 ${hash}，文件保持不变`);
     recoveryOpen.value = false;
     await props.refresh();
@@ -208,65 +212,86 @@ defineExpose({ open: openRecovery });
     <p class="recovery-path">目标：{{ recoveryPath }}</p>
     <NAlert v-if="recoveryError" type="error" :bordered="false" class="modal-alert">{{ recoveryError }}</NAlert>
     <NAlert v-if="recoveryResult && !recoveryResult.started" type="warning" :bordered="false" class="modal-alert">
-      任务只添加了一次并保持暂停。强制校验尝试 {{ recoveryResult.recheck_attempts }} 次，当前状态
-      {{ recoveryResult.qb_status.state }}；可选择仍然启动，或仅删除 qB 任务并保留文件。
+      {{ recoveryResult.match.original_name }} 已添加并暂停。强制校验尝试
+      {{ recoveryResult.recheck_attempts }} 次，当前状态为
+      {{ formatQBStateLabel(recoveryResult.qb_status.state) }}。可选择仍然启动，或仅删除 qB 任务并保留文件。
     </NAlert>
-    <NForm label-placement="top" :disabled="busy">
-      <NFormItem label="候选来源">
-        <NRadioGroup v-model:value="recoveryMode">
-          <NRadioButton v-for="option in recoveryModeOptions" :key="option.value" :value="option.value">{{
-            option.label
-          }}</NRadioButton>
-          <NRadioButton value="url">直接 torrent URL</NRadioButton>
-        </NRadioGroup>
-      </NFormItem>
-      <NFormItem label="站点（可选）">
-        <NSelect v-model:value="recoverySiteID" clearable filterable :options="siteOptions" />
-      </NFormItem>
-      <NFormItem v-if="recoveryMode === 'url'" label="Torrent 下载 URL">
-        <NInput v-model:value="torrentURL" placeholder="https://tracker.example/download.php?id=..." />
-      </NFormItem>
-      <NFormItem label="qB 分类">
-        <NSelect v-model:value="recoveryCategory" clearable filterable :options="categoryOptions" />
-      </NFormItem>
-    </NForm>
+    <template v-if="!recoveryResult">
+      <NForm label-placement="top" :disabled="busy">
+        <NFormItem label="候选来源">
+          <NRadioGroup v-model:value="recoveryMode" class="source-options">
+            <NRadioButton v-for="option in recoveryModeOptions" :key="option.value" :value="option.value">{{
+              option.label
+            }}</NRadioButton>
+            <NRadioButton value="url">直接 torrent URL</NRadioButton>
+          </NRadioGroup>
+        </NFormItem>
+        <NAlert v-if="recoveryNeedsIndex && !sizeIndexReady" type="warning" class="modal-alert">
+          大小索引尚未就绪。请先在文件页重建 Torrent 大小索引，或切换到「仅站点网页」或「直接 torrent URL」。
+        </NAlert>
+        <NFormItem label="站点（可选）">
+          <NSelect v-model:value="recoverySiteID" clearable filterable :options="siteOptions" />
+        </NFormItem>
+        <NFormItem v-if="recoveryMode === 'url'" label="Torrent 下载 URL">
+          <NInput v-model:value="torrentURL" placeholder="https://tracker.example/download.php?id=..." />
+        </NFormItem>
+        <NFormItem label="qB 分类">
+          <NSelect v-model:value="recoveryCategory" clearable filterable :options="categoryOptions" />
+        </NFormItem>
+      </NForm>
 
-    <NSpace>
-      <NButton
-        :type="selectedMatch || recoveryResult ? 'default' : 'primary'"
-        :loading="previewing"
-        :disabled="busy || (recoveryMode === 'url' && !torrentURL.trim()) || (recoveryNeedsIndex && !sizeIndexReady)"
-        data-testid="preview-recovery"
-        @click="previewRecovery"
-      >
-        <template #icon><NIcon :component="Search" /></template>
-        预览匹配
-      </NButton>
-      <NTag
-        v-if="recoveryPreview"
-        :type="
-          recoveryPreview.matches.length === 1 ? 'success' : recoveryPreview.matches.length ? 'warning' : 'default'
-        "
-      >
-        可恢复候选 {{ recoveryPreview.matches.length }} 个
-      </NTag>
-    </NSpace>
-
-    <NAlert v-if="searchWarnings.length" type="warning" :bordered="false" class="modal-alert">
-      {{ searchWarnings.join('；') }}
-    </NAlert>
-    <div v-if="matchOptions.length" class="match-list">
-      <label v-for="match in matchOptions" :key="matchKey(match)" class="match-option">
-        <input v-model="selectedMatchKey" type="radio" :disabled="busy" :value="matchKey(match)" />
-        <span
-          ><strong>{{ match.original_name }}</strong
-          ><small
-            >{{ match.torrent.site_id }}/{{ match.torrent.id }} · {{ match.file_count }} 文件 ·
-            {{ match.source }}</small
-          ></span
+      <NSpace>
+        <NButton
+          :type="selectedMatch ? 'default' : 'primary'"
+          :loading="previewing"
+          :disabled="busy || (recoveryMode === 'url' && !torrentURL.trim()) || (recoveryNeedsIndex && !sizeIndexReady)"
+          data-testid="preview-recovery"
+          @click="previewRecovery"
         >
-      </label>
-    </div>
+          <template #icon><NIcon :component="Search" /></template>
+          预览匹配
+        </NButton>
+        <NTag
+          v-if="recoveryPreview"
+          :type="
+            recoveryPreview.matches.length === 1 ? 'success' : recoveryPreview.matches.length ? 'warning' : 'default'
+          "
+        >
+          可恢复候选 {{ recoveryPreview.matches.length }} 个
+        </NTag>
+      </NSpace>
+
+      <NAlert v-if="searchWarnings.length" type="warning" :bordered="false" class="modal-alert">
+        {{ searchWarnings.join('；') }}
+      </NAlert>
+      <NRadioGroup
+        v-if="matchOptions.length"
+        v-model:value="selectedMatchKey"
+        name="recovery-match"
+        aria-label="可恢复候选"
+        class="match-list"
+        :disabled="busy"
+      >
+        <NRadio
+          v-for="match in matchOptions"
+          :key="matchKey(match)"
+          :value="matchKey(match)"
+          class="match-option"
+          :class="{ selected: selectedMatchKey === matchKey(match) }"
+        >
+          <strong>{{ match.original_name }}</strong>
+          <small>
+            {{ resolveSiteName(match.torrent.site_id, sites) }}/{{ match.torrent.id }} · {{ match.file_count }} 个文件 ·
+            {{ formatRecoverySourceLabel(match.source) }}
+          </small>
+        </NRadio>
+      </NRadioGroup>
+      <NEmpty
+        v-else-if="recoveryPreview"
+        class="match-empty"
+        description="没有匹配的种子。请检查目标文件，或尝试「仅站点网页」和直接输入种子 URL。"
+      />
+    </template>
 
     <template #footer>
       <NSpace justify="end">
@@ -308,28 +333,38 @@ defineExpose({ open: openRecovery });
   overflow-wrap: anywhere;
   margin-bottom: 12px;
 }
-.match-option strong {
+.match-option strong,
+.modal-alert {
   overflow-wrap: anywhere;
 }
 .modal-alert {
   margin-bottom: 14px;
 }
-.match-list {
+.match-empty {
+  margin-top: 16px;
+}
+.match-list.n-radio-group {
   display: grid;
   grid-template-columns: minmax(0, 1fr);
   gap: 8px;
   margin-top: 16px;
 }
-.match-option {
+.match-option.n-radio {
   display: flex;
-  gap: 10px;
   align-items: flex-start;
   padding: 12px;
+  box-sizing: border-box;
   border: 1px solid #e2e8f0;
   border-radius: 8px;
-  cursor: pointer;
 }
-.match-option span {
+.match-option:hover,
+.match-option.selected {
+  border-color: #2563eb;
+}
+.match-option.selected {
+  background: #eff6ff;
+}
+.match-option :deep(.n-radio__label) {
   display: grid;
   min-width: 0;
   flex: 1;
@@ -337,12 +372,10 @@ defineExpose({ open: openRecovery });
 }
 .match-option small {
   color: #64748b;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
+  overflow-wrap: anywhere;
 }
 @media (max-width: 720px) {
-  .recovery-modal :deep(.n-radio-group) {
+  .source-options.n-radio-group {
     display: flex;
     flex-wrap: wrap;
     gap: 4px;

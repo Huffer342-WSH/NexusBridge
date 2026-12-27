@@ -76,7 +76,7 @@ function resizeTo(nextWidth: number) {
 }
 
 function handlePointerMove(event: PointerEvent) {
-  resizeTo(startWidth + event.clientX - startX);
+  resizeTo(startWidth + (event.clientX - startX) * 2);
 }
 
 function stopResize() {
@@ -134,8 +134,12 @@ onBeforeUnmount(() => {
     <template v-if="$slots.footer" #footer><slot name="footer" /></template>
     <template #header-extra>
       <div
+        v-if="maximumWidth > minimumWidth"
         class="dialog-width-handle"
         role="separator"
+        :aria-valuemin="minimumWidth"
+        :aria-valuemax="maximumWidth"
+        :aria-valuenow="displayedWidth"
         aria-label="拖动调整弹窗宽度"
         aria-orientation="vertical"
         tabindex="0"
@@ -154,19 +158,23 @@ onBeforeUnmount(() => {
 
 .dialog-width-handle {
   position: absolute;
-  z-index: 10;
   top: 52px;
-  right: -4px;
+  right: -8px;
   bottom: 12px;
   width: 10px;
   cursor: ew-resize;
   touch-action: none;
 }
 
+.dialog-width-handle:focus-visible {
+  outline: 2px solid #2563eb;
+  outline-offset: -2px;
+}
+
 .dialog-width-handle::after {
   position: absolute;
   top: 35%;
-  right: 4px;
+  right: 8px;
   width: 2px;
   height: 30%;
   border-radius: 2px;
