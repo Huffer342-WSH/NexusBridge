@@ -78,7 +78,7 @@ func TestLocalQBSharedPath(t *testing.T) {
 	other := makePack(t, testInstance(t, "SEED"), pack.name, map[string]int{"shared.mp4": 65536, "extra.mp4": 32768})
 	pack.startSeed(t, q)
 	other.add(t, q, true)
-	app, _ := localApp(t, q, pack)
+	app, h := localApp(t, q, pack)
 	file := pack.filesAt(t, q)["shared.mp4"]
 	waitLocal(t, "第二任务的共享路径", func() bool { return other.filesAt(t, q)["shared.mp4"].Name == file.Name })
 	_, err := app.UpdateQBFiles(t.Context(), pack.hash, core.QBFileRequest{Action: "delete", Files: []core.QBFileChange{changeFor(file)}})
@@ -89,4 +89,37 @@ func TestLocalQBSharedPath(t *testing.T) {
 	if changed := pack.filesAt(t, q)["shared.mp4"]; changed.Priority != file.Priority {
 		t.Fatalf("拒绝时改变了优先级：%+v", changed)
 	}
+	endpoint := "/api/qb/torrents/" + pack.hash
+	requestJSON(t, h, "DELETE", endpoint, map[string]bool{"delete_files": true}, 409, nil)
+	for _, hash := range []string{pack.hash, other.hash} {
+		if _, found, err := q.FindTorrentByHash(t.Context(), hash); err != nil || !found {
+			t.Fatalf("拒绝删除后任务丢失：%s %v", hash, err)
+		}
+	}
+	pack.checkDisk(t, q, "shared.mp4", "keep.mp4")
+	requestJSON(t, h, "DELETE", endpoint, map[string]bool{"delete_files": false}, 200, nil)
+	waitLocal(t, "仅移除共享任务", func() bool {
+		_, found, err := q.FindTorrentByHash(t.Context(), pack.hash)
+		return err == nil && !found
+	})
+	pack.checkDisk(t, q, "shared.mp4", "keep.mp4")
+	if _, found, err := q.FindTorrentByHash(t.Context(), other.hash); err != nil || !found {
+		t.Fatalf("保留文件时误删另一任务：%v", err)
+	}
+}
+
+// TestLocalQBDeleteFilesExclusive 验证独占任务可交给 qB 同时移除数据。
+func TestLocalQBDeleteFilesExclusive(t *testing.T) {
+	q := testInstance(t, "CLIENT")
+	pack := makePack(t, q, "Exclusive", map[string]int{"clip.mp4": 128})
+	pack.startSeed(t, q)
+	app, _ := localApp(t, q, pack)
+	if err := app.DeleteQBTorrent(t.Context(), pack.hash, true); err != nil {
+		t.Fatal(err)
+	}
+	waitLocal(t, "删除独占任务和文件", func() bool {
+		_, found, err := q.FindTorrentByHash(t.Context(), pack.hash)
+		_, statErr := os.Stat(filepath.Join(q.save, pack.name, "clip.mp4"))
+		return err == nil && !found && errors.Is(statErr, os.ErrNotExist)
+	})
 }

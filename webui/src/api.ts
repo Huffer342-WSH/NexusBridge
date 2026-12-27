@@ -8,7 +8,10 @@ import type {
   DeletedResult,
   DownloadResult,
   DownloadPreview,
+  FileBrowseRequest,
   FileBrowseResult,
+  FileFavoritesResult,
+  SaveFileFavoritesRequest,
   FetchSettings,
   Health,
   LogSnapshot,
@@ -269,10 +272,16 @@ export const api = {
       method: 'POST',
       body: JSON.stringify({ tags }),
     }),
-  browseFiles: (path = '') =>
+  getFileFavorites: () => request<FileFavoritesResult>('/api/files/favorites'),
+  saveFileFavorites: (payload: SaveFileFavoritesRequest) =>
+    request<FileFavoritesResult>('/api/files/favorites', {
+      method: 'PUT',
+      body: JSON.stringify(payload),
+    }),
+  browseFiles: (path = '', options: Omit<FileBrowseRequest, 'path'> = {}) =>
     request<FileBrowseResult>('/api/files/browse', {
       method: 'POST',
-      body: JSON.stringify({ path }),
+      body: JSON.stringify({ ...options, path }),
     }),
   previewRecovery: (payload: RecoveryPreviewRequest) =>
     request<RecoveryPreview>('/api/qb/recovery/preview', {

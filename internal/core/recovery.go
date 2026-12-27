@@ -2,6 +2,7 @@ package core
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"path/filepath"
 	"strings"
@@ -54,10 +55,36 @@ func (a *App) previewRecoveryTarget(ctx context.Context, request RecoveryPreview
 			return RecoveryPreview{}, err
 		}
 	}
-	preview := RecoveryPreview{
-		Path: target.Path, FolderName: target.SearchName, SavePath: filepath.Dir(target.Path),
-		SearchMode: searchMode, Matches: []RecoveryMatch{},
+	if err := a.checkRecoverySizeIndex(ctx, searchMode); err != nil {
+		return RecoveryPreview{}, err
 	}
+	return a.previewRecoveryWithIndex(ctx, request, target, searchMode)
+}
+
+func (a *App) checkRecoverySizeIndex(ctx context.Context, searchMode string) error {
+	if searchMode == RecoverySearchSite || searchMode == RecoverySearchURL {
+		return nil
+	}
+	status, err := a.store.GetTorrentSizeIndexStatus(ctx)
+	if err != nil {
+		return err
+	}
+	if status.Pending > 0 {
+		return fmt.Errorf("torrent size index is incomplete: %d of %d torrent files indexed; rebuild it first", status.Indexed, status.Total)
+	}
+	return nil
+}
+
+func (target recoveryTarget) preview(searchMode string) RecoveryPreview {
+	return RecoveryPreview{
+		Path: target.Path, FolderName: target.SearchName, SavePath: filepath.Dir(target.Path),
+		SearchMode: searchMode, Source: "none", Matches: []RecoveryMatch{},
+	}
+}
+
+// previewRecoveryWithIndex 在单项预览或整轮扫描已校验索引后执行匹配。
+func (a *App) previewRecoveryWithIndex(ctx context.Context, request RecoveryPreviewRequest, target recoveryTarget, searchMode string) (RecoveryPreview, error) {
+	preview := target.preview(searchMode)
 	if searchMode == RecoverySearchURL {
 		data, torrent, err := a.downloadRecoveryTorrentURL(ctx, request.TorrentURL, request.SiteIDs)
 		if err != nil {
@@ -80,13 +107,6 @@ func (a *App) previewRecoveryTarget(ctx context.Context, request RecoveryPreview
 	requestedSiteIDs := trimmedRecoverySiteIDs(request.SiteIDs)
 	seen := map[storage.TorrentKey]struct{}{}
 	if searchMode != RecoverySearchSite {
-		status, err := a.store.GetTorrentSizeIndexStatus(ctx)
-		if err != nil {
-			return RecoveryPreview{}, err
-		}
-		if status.Pending > 0 {
-			return RecoveryPreview{}, fmt.Errorf("torrent size index is incomplete: %d of %d torrent files indexed; rebuild it first", status.Indexed, status.Total)
-		}
 		databaseFiles, err := a.store.ListTorrentFilesBySizes(ctx, recoveryTargetSizeCounts(target), requestedSiteIDs)
 		if err != nil {
 			return RecoveryPreview{}, err
@@ -166,32 +186,11 @@ func (a *App) RecoverFolder(ctx context.Context, request RecoveryRequest) (Recov
 	if siteID := strings.TrimSpace(request.SiteID); siteID != "" {
 		previewRequest.SiteIDs = []string{siteID}
 	}
-	preview, err := a.PreviewRecovery(ctx, previewRequest)
-	if err != nil {
-		return RecoveryResult{}, err
-	}
-	torrentID := strings.TrimSpace(request.TorrentID)
-	matches := make([]RecoveryMatch, 0, len(preview.Matches))
-	for _, match := range preview.Matches {
-		if torrentID == "" || match.Torrent.ID == torrentID {
-			matches = append(matches, match)
-		}
-	}
-	if len(matches) == 0 {
-		return RecoveryResult{}, fmt.Errorf("no torrent matches recovery folder %s", preview.Path)
-	}
-	if len(matches) > 1 {
-		keys := make([]string, 0, len(matches))
-		for _, match := range matches {
-			keys = append(keys, match.Torrent.SiteID+"/"+match.Torrent.ID)
-		}
-		return RecoveryResult{}, fmt.Errorf("multiple torrents match recovery folder %s: %s", preview.Path, strings.Join(keys, ", "))
-	}
-	selected := matches[0]
 	target, err := scanRecoveryPath(request.Path)
 	if err != nil {
 		return RecoveryResult{}, err
 	}
+	torrentID := strings.TrimSpace(request.TorrentID)
 	var data []byte
 	var match RecoveryMatch
 	var mappings []recoveryFileMapping
@@ -199,104 +198,129 @@ func (a *App) RecoverFolder(ctx context.Context, request RecoveryRequest) (Recov
 	if strings.TrimSpace(request.TorrentURL) != "" {
 		var torrent Torrent
 		data, torrent, err = a.downloadRecoveryTorrentURL(ctx, request.TorrentURL, previewRequest.SiteIDs)
-		if err == nil {
-			match, mappings, matched, err = a.recoveryMatchData(target, data, torrent, "url")
+		if err != nil {
+			return RecoveryResult{}, err
+		}
+		match, mappings, matched, err = a.recoveryMatchData(target, data, torrent, RecoverySearchURL)
+		if err != nil {
+			return RecoveryResult{}, err
+		}
+		if torrentID != "" && torrentID != torrent.ID {
+			return RecoveryResult{}, fmt.Errorf("torrent_url does not match the selected torrent ID")
 		}
 	} else {
+		preview, err := a.previewRecoveryTarget(ctx, previewRequest, target)
+		if err != nil {
+			return RecoveryResult{}, err
+		}
+		var selected RecoveryMatch
+		var keys []string
+		for _, candidate := range preview.Matches {
+			if torrentID == "" || candidate.Torrent.ID == torrentID {
+				selected = candidate
+				keys = append(keys, candidate.Torrent.SiteID+"/"+candidate.Torrent.ID)
+			}
+		}
+		if len(keys) == 0 {
+			return RecoveryResult{}, fmt.Errorf("no torrent matches recovery folder %s", target.Path)
+		}
+		if len(keys) > 1 {
+			return RecoveryResult{}, fmt.Errorf("multiple torrents match recovery folder %s: %s", target.Path, strings.Join(keys, ", "))
+		}
 		key := storage.TorrentKey{SiteID: selected.Torrent.SiteID, TorrentID: selected.Torrent.ID}
-		var file storage.TorrentFileRecord
-		var ok bool
-		file, ok, err = a.store.GetTorrentFile(ctx, key)
-		if err == nil && (!ok || !file.HasData) {
-			err = fmt.Errorf("torrent file %s/%s is not persisted", key.SiteID, key.TorrentID)
+		file, ok, err := a.store.GetTorrentFile(ctx, key)
+		if err != nil {
+			return RecoveryResult{}, err
 		}
-		if err == nil {
-			data = file.Data
-			match, mappings, matched, err = a.recoveryMatch(ctx, target, file, selected.Source)
+		if !ok || !file.HasData {
+			return RecoveryResult{}, fmt.Errorf("torrent file %s/%s is not persisted", key.SiteID, key.TorrentID)
 		}
-	}
-	if err != nil {
-		return RecoveryResult{}, err
+		data = file.Data
+		match, mappings, matched, err = a.recoveryMatch(ctx, target, file, selected.Source)
+		if err != nil {
+			return RecoveryResult{}, err
+		}
+		if match.InfoHashV1 != selected.InfoHashV1 {
+			return RecoveryResult{}, fmt.Errorf("selected torrent info hash changed during recovery")
+		}
 	}
 	if !matched {
 		return RecoveryResult{}, fmt.Errorf("recovery files no longer match the selected torrent file sizes")
 	}
-	metadata, err := qbittorrent.ParseTorrentMetadata(data)
-	if err != nil {
+	// 使用本次实际提交的种子数据解析出的 v1 哈希，预览值只用于核对。
+	hash := match.InfoHashV1
+	if request.ExpectedInfoHash != "" && !strings.EqualFold(strings.TrimSpace(request.ExpectedInfoHash), hash) {
+		return RecoveryResult{}, fmt.Errorf("expected_info_hash does not match the selected torrent")
+	}
+	lock := a.hashMutex(hash)
+	if err := lock.Lock(ctx); err != nil {
 		return RecoveryResult{}, err
 	}
-	if metadata.Hashes.V1 == "" {
-		return RecoveryResult{}, fmt.Errorf("pure v2 torrent recovery is not supported")
-	}
+	defer lock.Unlock()
 	qb, err := a.qbClient(ctx)
 	if err != nil {
 		return RecoveryResult{}, err
 	}
-	if _, exists, err := qb.FindTorrentByHash(ctx, metadata.Hashes.V1); err != nil {
-		return RecoveryResult{}, err
-	} else if exists {
-		return RecoveryResult{}, fmt.Errorf("qbittorrent torrent %s already exists", metadata.Hashes.V1)
-	}
 	rootFolder, autoTMM := false, false
 	qbCfg := a.effectiveQBConfig(ctx)
 	category := firstNonEmpty(a.recoveryCategoryForExecution(ctx, request.Category, match.SavePath), qbCfg.Category)
-	defer a.invalidateQBPoll()
-	added, err := qb.AddTorrentFileVerifiedResult(ctx, qbittorrent.AddOptions{
+	defer a.invalidateQBPoll(hash)
+	original, err := a.addRecoveryTorrent(ctx, qb, hash, qbittorrent.AddOptions{
 		Name: torrentFileName(match.Torrent), Data: data, SavePath: match.SavePath,
 		Category: category, Tags: qbCfg.Tags, Paused: true, SkipChecking: true, RootFolder: &rootFolder, AutoTMM: &autoTMM,
-	})
+	}, mappings)
 	if err != nil {
 		return RecoveryResult{}, err
 	}
-	if !added.Added {
-		return RecoveryResult{}, fmt.Errorf("qbittorrent torrent %s already exists", metadata.Hashes.V1)
+	a.invalidateQBFileIndex(hash)
+	addedOn := original.AddedOn
+	qbTorrent, attempts, verifyErr := verifyRecoveredTorrent(ctx, qb, hash, addedOn)
+	if errors.Is(verifyErr, errRecoveryTorrentReplaced) {
+		return RecoveryResult{}, verifyErr
 	}
-	hash := firstNonEmpty(added.Torrent.Hash, metadata.Hashes.V1)
-	if category != "" {
-		if err := qb.SetTorrentCategory(ctx, []string{hash}, category); err != nil {
-			if cleanupErr := qb.DeleteTorrents(ctx, []string{hash}, false); cleanupErr != nil {
-				return RecoveryResult{}, fmt.Errorf("set recovered torrent category %s: %w; cleanup failed: %v", category, err, cleanupErr)
-			}
-			return RecoveryResult{}, fmt.Errorf("set recovered torrent category %s: %w", category, err)
-		}
-	}
-	if len(mappings) > 0 {
-		if err := a.applyRecoveryFileMappings(ctx, qb, hash, mappings); err != nil {
-			if cleanupErr := qb.DeleteTorrents(ctx, []string{hash}, false); cleanupErr != nil {
-				return RecoveryResult{}, fmt.Errorf("configure recovered torrent files: %w; cleanup failed: %v", err, cleanupErr)
-			}
-			return RecoveryResult{}, fmt.Errorf("configure recovered torrent files: %w", err)
-		}
-	}
-	qbTorrent, attempts, verifyErr := verifyRecoveredTorrent(ctx, qb, hash)
 	verificationStatus := "verified"
 	started := false
 	canStart, canDelete := false, false
 	if verifyErr != nil {
 		verificationStatus = "failed"
-		canStart, canDelete = true, true
-		_ = qb.StopTorrents(ctx, []string{hash})
-		if current, found, findErr := qb.FindTorrentByHash(ctx, hash); findErr == nil && found {
+	} else if current, err := recoveryTorrent(ctx, qb, hash, addedOn); err != nil {
+		return RecoveryResult{}, err
+	} else if !recoveryTorrentComplete(current) {
+		verificationStatus = "failed"
+		verifyErr = fmt.Errorf("校验后任务状态发生变化")
+	} else if err := qb.StartTorrents(ctx, []string{hash}); err != nil {
+		verificationStatus = "start_failed"
+		verifyErr = fmt.Errorf("start verified recovered torrent: %w", err)
+	} else {
+		started = true
+		if current, findErr := recoveryTorrent(ctx, qb, hash, addedOn); errors.Is(findErr, errRecoveryTorrentReplaced) {
+			return RecoveryResult{}, findErr
+		} else if findErr == nil {
 			qbTorrent = current
 		}
-	} else {
-		if err := qb.StartTorrents(ctx, []string{hash}); err != nil {
-			verificationStatus = "start_failed"
-			verifyErr = fmt.Errorf("start verified recovered torrent: %w", err)
+	}
+	if verifyErr != nil {
+		if _, err := recoveryTorrent(ctx, qb, hash, addedOn); err != nil {
+			return RecoveryResult{}, err
+		}
+		_ = qb.StopTorrents(ctx, []string{hash})
+		if paused, err := waitRecoveryTorrentStopped(ctx, qb, hash, addedOn); err == nil {
+			qbTorrent = paused
 			canStart, canDelete = true, true
+			a.recoveryMu.Lock()
+			a.pendingRecoveries[hash] = pendingRecovery{client: qb, addedOn: addedOn}
+			a.recoveryMu.Unlock()
+		} else if errors.Is(err, errRecoveryTorrentReplaced) {
+			return RecoveryResult{}, err
 		} else {
-			started = true
-			if current, found, findErr := qb.FindTorrentByHash(ctx, hash); findErr == nil && found {
-				qbTorrent = current
-			}
+			verifyErr = fmt.Errorf("%w; cannot confirm stopped torrent: %v", verifyErr, err)
 		}
 	}
 	if qbTorrent.Hash == "" {
-		qbTorrent = added.Torrent
-		qbTorrent.Hash = hash
+		qbTorrent = original
 	}
 	status := statusFromQBTorrent(qbTorrent, "recovery", time.Now())
-	if selected.Source != "url" {
+	if match.Source != RecoverySearchURL {
 		if _, err := a.refreshTorrentQBSnapshot(ctx, match.Torrent, false); err != nil && ctx.Err() == nil {
 			// qB 恢复已成功，快照失败不回滚新任务。
 			status.Error = err.Error()
@@ -309,4 +333,41 @@ func (a *App) RecoverFolder(ctx context.Context, request RecoveryRequest) (Recov
 	}, nil
 }
 
-// ControlRecoveryTorrent 对校验失败后保留的唯一 qB 任务执行显式启动或删除。
+// addRecoveryTorrent 在同哈希锁内完成添加与路径映射，返回后释放归属锁再进行长时间校验。
+func (a *App) addRecoveryTorrent(ctx context.Context, qb *qbittorrent.Client, hash string, opts qbittorrent.AddOptions, mappings []recoveryFileMapping) (qbittorrent.TorrentInfo, error) {
+	a.qbOwnershipMu.RLock()
+	defer a.qbOwnershipMu.RUnlock()
+	if _, exists, err := qb.FindTorrentByHash(ctx, hash); err != nil {
+		return qbittorrent.TorrentInfo{}, err
+	} else if exists {
+		return qbittorrent.TorrentInfo{}, fmt.Errorf("qbittorrent torrent %s already exists", hash)
+	}
+	a.clearPendingRecovery(hash)
+	added, err := qb.AddTorrentFileVerifiedResult(ctx, opts)
+	if err != nil {
+		return qbittorrent.TorrentInfo{}, err
+	}
+	if !added.Added {
+		return qbittorrent.TorrentInfo{}, fmt.Errorf("qbittorrent torrent %s already exists", hash)
+	}
+	original, err := recoveryTorrent(ctx, qb, hash, added.Torrent.AddedOn)
+	if err != nil {
+		return qbittorrent.TorrentInfo{}, err
+	}
+	if opts.Category != "" {
+		err = qb.SetTorrentCategory(ctx, []string{hash}, opts.Category)
+	}
+	if err == nil && len(mappings) > 0 {
+		err = a.applyRecoveryFileMappings(ctx, qb, hash, original.AddedOn, mappings)
+	}
+	if err == nil || errors.Is(err, errRecoveryTorrentReplaced) {
+		return original, err
+	}
+	if _, checkErr := recoveryTorrent(ctx, qb, hash, original.AddedOn); checkErr != nil {
+		return original, fmt.Errorf("configure recovered torrent: %w; cannot confirm identity: %w", err, checkErr)
+	}
+	if cleanupErr := qb.DeleteTorrents(ctx, []string{hash}, false); cleanupErr != nil {
+		return original, fmt.Errorf("configure recovered torrent: %w; cleanup failed: %w", err, cleanupErr)
+	}
+	return original, fmt.Errorf("configure recovered torrent: %w", err)
+}

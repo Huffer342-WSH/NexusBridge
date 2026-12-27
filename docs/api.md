@@ -61,8 +61,14 @@ pnpm --dir webui dlx openapi-typescript ../docs/api/openapi.yaml -o src/generate
 - `POST /api/qb/sync`、`GET /api/qb/poll`：全量关联同步与共享 RID 增量轮询（`video_revision` 通知全部视频页更新）。
 - `GET|POST /api/qb/categories`、`GET|POST /api/qb/tags`：完整分类名/标签快照（离线返回缓存并标 `stale`）及创建（`categories?refresh=true` 附带可选 `default_save_path`）。
 - `GET|POST /api/qb/torrents/{hash}/files`、`DELETE /api/qb/torrents/{hash}`、`POST /api/qb/torrents/{hash}/manage`：qB 任务内文件优先级/补选/物理删除、整任务移除与分类/目录管理（`manage` 返回 `202` 表示已提交，不代表搬运完成）。
-- `POST /api/files/browse`：浏览本机目录，按 qB 实时文件清单精确匹配文件与目录归属（qB 不可用时返回列表及诊断错误）。
+  - 整任务删除传 `delete_files=true` 时实时检查文件归属。文件共享或无法确认独占时返回 `409`，保留任务和文件。传 `false` 可只移除任务。
+- `POST /api/files/browse` 默认等待 qB 文件归属索引就绪（`qb_mode: "sync"`），`include_qb: false` 仅返回磁盘条目。索引仅驻留内存，快照有效期 15 秒，任务指纹不变时文件清单最多复用 5 分钟。qB 不可用时仍返回目录及 `qb_error`。
+- `qb_mode: "cached"` 立即返回。冷启动、快照过期或失效时，`qb_syncing: true` 表示后台正在刷新，可能附带旧归属。用 `sync` 等待补齐或稍后重查，省略 `qb_syncing` 等同于 false。`qb_synced_at` 标识完整快照的同步时间。`refresh_qb: true` 强制重读任务与文件清单，等待方式仍由模式决定。无修改时间的根条目省略 `modified_at`。
+- `GET /api/files/favorites` 读取实例共享收藏，`PUT /api/files/favorites` 以 `{ "items": [{ "path": "/media", "name": "媒体" }] }` 全量替换，空数组清空。最多 50 项，服务端绝对路径规范化后按首次出现顺序去重，可选别名最长 80 个字符。
+- `POST /api/qb/recovery/scan` 扫描前核对最新 qB 任务列表，无法核实归属时返回 400。混合目录继续扫描未归属子项。目录读取异常、非普通文件或无匹配且站点检索失败时，条目以 `status: "error"` 和 `reason` 说明原因。
 - `POST /api/qb/recovery/preview`、`POST /api/qb/recovery`、`POST /api/qb/recovery/{hash}/action`、`POST /api/qb/recovery/scan`、`POST /api/qb/recovery/batch`、`GET /api/qb/recovery/index`、`POST /api/qb/recovery/index/rebuild`：单条目与批量只读扫描、恢复执行、校验失败后处置及大小签名索引状态/重建。
+  - 单项恢复与批量恢复的每个条目均可传 `expected_info_hash` 绑定预览候选的 `info_hash_v1`。所有来源均忽略大小写核对。不一致时单项请求返回 `400`，批量请求将对应条目标为 `failed` 并继续。纯 v2 种子不参与匹配，直接 URL 预览返回 `400`。
+  - `action` 仅接受本进程登记且仍暂停的校验或启动失败任务，否则返回 `409`。`start` 或保留文件的 `delete` 成功后登记失效，重启服务也会清空登记。
 
 ### 应用设置（详见 [配置说明](config.md)）
 

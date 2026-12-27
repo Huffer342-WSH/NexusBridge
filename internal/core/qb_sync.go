@@ -18,6 +18,8 @@ var (
 	ErrInvalidQBTorrentHash = errors.New("invalid qBittorrent torrent hash")
 	// ErrQBTorrentNotFound 表示目标 qB 任务已经不存在。
 	ErrQBTorrentNotFound = errors.New("qBittorrent torrent not found")
+	// ErrQBDeleteFilesBlocked 表示无法确认下载文件由目标任务独占。
+	ErrQBDeleteFilesBlocked = errors.New("无法确认 qB 任务独占文件，已阻止删除")
 )
 
 // syncTorrentQBSnapshots 按 v1 info hash 匹配实时状态并批量保存稳定关联。
@@ -152,13 +154,16 @@ func (a *App) ControlTorrentQB(ctx context.Context, siteID, torrentID, action st
 		err = qb.StopTorrents(ctx, []string{hash})
 	case "start":
 		err = qb.StartTorrents(ctx, []string{hash})
+		if err == nil {
+			a.clearPendingRecovery(strings.ToLower(hash))
+		}
 	default:
 		return QBTorrentStatus{}, fmt.Errorf("unsupported qB action %q", action)
 	}
 	if err != nil {
 		return QBTorrentStatus{}, err
 	}
-	defer a.invalidateQBPoll()
+	a.invalidateQBPoll(hash)
 	return a.refreshTorrentQBSnapshot(ctx, torrent, false)
 }
 
@@ -177,16 +182,32 @@ func (a *App) DeleteQBTorrent(ctx context.Context, hash string, deleteFiles bool
 	if err != nil {
 		return err
 	}
-	if _, found, err := qb.FindTorrentByHash(ctx, hash); err != nil {
+	if deleteFiles {
+		a.qbOwnershipMu.Lock()
+		defer a.qbOwnershipMu.Unlock()
+	}
+	task, found, err := qb.FindTorrentByHash(ctx, hash)
+	if err != nil {
 		return err
-	} else if !found {
+	}
+	if !found {
+		a.clearPendingRecovery(hash)
 		return fmt.Errorf("%w: %s", ErrQBTorrentNotFound, hash)
+	}
+	if deleteFiles {
+		paths, err := liveQBFilePaths(ctx, qb, task)
+		if err == nil {
+			err = ensureExclusivePaths(ctx, qb, task, paths)
+		}
+		if err != nil {
+			return fmt.Errorf("%w：%w", ErrQBDeleteFilesBlocked, err)
+		}
 	}
 	if err := qb.DeleteTorrents(ctx, []string{hash}, deleteFiles); err != nil {
 		return err
 	}
-
-	a.invalidateQBPoll()
+	a.clearPendingRecovery(hash)
+	a.invalidateQBPoll(hash)
 	return nil
 }
 

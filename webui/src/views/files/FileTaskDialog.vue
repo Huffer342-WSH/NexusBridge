@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { FolderOpen } from '@lucide/vue';
-import { computed, h, ref } from 'vue';
+import { computed, h, ref, watch } from 'vue';
 import {
   NAlert,
   NButton,
@@ -20,7 +20,7 @@ import FilePickerDialog from '../../components/FilePickerDialog.vue';
 import HelpHint from '../../components/HelpHint.vue';
 import QBDeleteButton from '../../components/QBDeleteButton.vue';
 
-const props = defineProps<{ refresh: () => Promise<boolean> }>();
+const props = defineProps<{ ready: boolean; entries: FileEntry[]; refresh: () => Promise<boolean> }>();
 const emit = defineEmits<{ message: [value: string] }>();
 
 const managedEntry = ref<FileEntry | null>(null);
@@ -107,7 +107,7 @@ const managementInvalid = computed(() =>
 );
 
 async function editTask(task: FileQBTask, mode: 'category' | 'location') {
-  if (manageBusy.value) return;
+  if (!props.ready || manageBusy.value) return;
   manageTarget.value = task;
   manageMode.value = mode;
   manageValue.value = mode === 'category' ? task.category || '' : task.save_path || '';
@@ -136,7 +136,7 @@ async function editTask(task: FileQBTask, mode: 'category' | 'location') {
   }
 }
 async function saveTaskManagement() {
-  if (!manageTarget.value || manageBusy.value || manageLoading.value || managementInvalid.value) return;
+  if (!props.ready || !manageTarget.value || manageBusy.value || manageLoading.value || managementInvalid.value) return;
   manageBusy.value = true;
   manageError.value = '';
   createdCategory.value = '';
@@ -153,6 +153,7 @@ async function saveTaskManagement() {
       });
       createdCategory.value = name;
     }
+    if (!props.ready || !manageTarget.value) return;
     await api.manageQBTorrent(manageTarget.value.hash, { [manageMode.value]: manageValue.value });
     manageTarget.value = null;
     taskDialogOpen.value = false;
@@ -169,7 +170,26 @@ const deleteTask = ref<FileQBTask | null>(null);
 const deletingTask = ref(false);
 const deleteTaskError = ref('');
 
+watch(
+  () => [props.ready, props.entries] as const,
+  ([ready, entries]) => {
+    const previous = managedEntry.value;
+    if (!taskDialogOpen.value || !previous || !ready) return;
+    const current = entries.find((entry) => entry.path === previous.path);
+    if (!current || previous.qb_tasks.some((task) => !current.qb_tasks.some((next) => next.hash === task.hash))) {
+      directoryPickerOpen.value = false;
+      manageTarget.value = null;
+      taskDialogOpen.value = false;
+      managedEntry.value = null;
+      emit('message', '该路径的 qB 任务归属已变化，请重新选择任务。');
+      return;
+    }
+    managedEntry.value = current;
+  },
+);
+
 function openTaskManager(entry: FileEntry) {
+  if (!props.ready) return;
   deleteTask.value = null;
   deleteTaskError.value = '';
   managedEntry.value = entry;
@@ -177,7 +197,7 @@ function openTaskManager(entry: FileEntry) {
 }
 
 async function deleteManagedTask(task: FileQBTask, deleteFiles: boolean) {
-  if (deletingTask.value) return;
+  if (!props.ready || deletingTask.value) return;
   deleteTask.value = task;
   deletingTask.value = true;
   deleteTaskError.value = '';
@@ -209,17 +229,17 @@ defineExpose({ open: openTaskManager });
     <NSpace align="center" :wrap="false" style="margin-bottom: 12px">
       <span style="overflow-wrap: anywhere">当前路径：{{ managedEntry?.path }}</span>
       <HelpHint label="任务关联与操作范围说明">
-        通过 qB
-        文件清单与实际路径匹配任务，目录展示其中包含的任务。删除或移动作用于整个任务，可能包含整季视频；删除共享文件也会影响其他任务。
+        目录列出其包含的任务。移动和删除会影响整个任务，可能涉及多集视频。
       </HelpHint>
     </NSpace>
-    <NSpace vertical>
+    <NAlert v-if="!ready" type="warning">暂时无法确认任务归属，请等待同步完成或关闭后刷新。</NAlert>
+    <NSpace v-else vertical class="task-list">
       <NCard v-for="task in managedEntry?.qb_tasks" :key="task.hash" size="small">
         <div style="overflow-wrap: anywhere">
           <strong>{{ task.name }}</strong>
           <p>{{ task.category || '无分类' }} · {{ task.state }}</p>
           <p>内容路径：{{ task.content_path }}</p>
-          <p>保存路径：{{ task.save_path }}</p>
+          <p v-if="task.save_path !== task.content_path">保存路径：{{ task.save_path }}</p>
           <p>Hash：{{ task.hash }}</p>
         </div>
         <NSpace style="margin-bottom: 12px">
@@ -254,10 +274,9 @@ defineExpose({ open: openTaskManager });
     <HelpHint label="分类与移动行为说明">
       {{
         manageMode === 'category'
-          ? '将启用此任务的自动管理，由 qB 按分类路径移动文件。空路径由 qB 根据默认目录和分类继承规则解析。'
-          : '将切换此任务为手动管理，并由 qB 移动到指定保存目录。请输入 qB 所在机器上的绝对路径。'
+          ? 'qB 将启用自动管理，按分类路径移动整个任务。'
+          : 'qB 将切换为手动管理，移动整个任务到指定目录。'
       }}
-      操作影响整个任务的所有文件，可能包含多集视频。
     </HelpHint>
     <NSpace v-if="manageMode === 'category'" vertical>
       <NRadioGroup v-model:value="newCategory" :disabled="manageBusy || manageLoading">
@@ -322,7 +341,7 @@ defineExpose({ open: openTaskManager });
         <NButton
           type="primary"
           :loading="manageBusy"
-          :disabled="manageBusy || manageLoading || managementInvalid"
+          :disabled="!ready || manageBusy || manageLoading || managementInvalid"
           @click="saveTaskManagement"
           >{{ newCategory && manageMode === 'category' ? '创建分类并应用' : '提交移动' }}</NButton
         >
@@ -337,3 +356,11 @@ defineExpose({ open: openTaskManager });
     @select="selectTaskDirectory"
   />
 </template>
+
+<style scoped>
+.task-list {
+  max-height: min(62vh, 520px);
+  overflow-y: auto;
+  overscroll-behavior: contain;
+}
+</style>

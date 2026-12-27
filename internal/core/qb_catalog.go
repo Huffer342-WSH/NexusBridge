@@ -76,6 +76,7 @@ func (a *App) CreateQBCategory(ctx context.Context, category QBCategory) (QBCate
 	if err := qb.CreateCategory(ctx, category.Name, category.SavePath); err != nil {
 		return QBCategoriesResult{}, err
 	}
+	a.invalidateQBPoll()
 	return a.GetQBCategories(ctx, true)
 }
 
@@ -138,6 +139,7 @@ func (a *App) CreateQBTags(ctx context.Context, tags []string) (QBTagsResult, er
 	if err := qb.CreateTags(ctx, tags); err != nil {
 		return QBTagsResult{}, err
 	}
+	a.invalidateQBPoll()
 	return a.GetQBTags(ctx, true)
 }
 

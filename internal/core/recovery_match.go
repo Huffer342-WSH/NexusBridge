@@ -27,6 +27,12 @@ func (a *App) recoveryMatchData(target recoveryTarget, data []byte, torrent Torr
 	if err != nil {
 		return RecoveryMatch{}, nil, false, err
 	}
+	if metadata.Hashes.V1 == "" {
+		if source == RecoverySearchURL {
+			return RecoveryMatch{}, nil, false, fmt.Errorf("pure v2 torrent recovery is not supported")
+		}
+		return RecoveryMatch{}, nil, false, nil
+	}
 	type torrentFile struct {
 		path       string
 		normalized string
@@ -157,8 +163,8 @@ func uniqueRecoveryCandidate(candidates []int, matches func(int) bool) int {
 }
 
 // applyRecoveryFileMappings 使用 qB 返回的完整相对路径直接重命名文件。
-func (a *App) applyRecoveryFileMappings(ctx context.Context, qb *qbittorrent.Client, hash string, mappings []recoveryFileMapping) error {
-	contents, err := waitRecoveryTorrentContents(ctx, qb, hash)
+func (a *App) applyRecoveryFileMappings(ctx context.Context, qb *qbittorrent.Client, hash string, addedOn int64, mappings []recoveryFileMapping) error {
+	contents, err := waitRecoveryTorrentContents(ctx, qb, hash, addedOn)
 	if err != nil {
 		return err
 	}
@@ -205,10 +211,13 @@ func (a *App) applyRecoveryFileMappings(ctx context.Context, qb *qbittorrent.Cli
 		}
 	}
 	for _, item := range renames {
+		if _, err := recoveryTorrent(ctx, qb, hash, addedOn); err != nil {
+			return err
+		}
 		if err := qb.RenameTorrentFile(ctx, hash, item.oldPath, item.newPath); err != nil {
 			return fmt.Errorf("rename %s to %s: %w", item.oldPath, item.newPath, err)
 		}
-		if err := waitRecoveryTorrentFilePath(ctx, qb, hash, item.newPath); err != nil {
+		if err := waitRecoveryTorrentFilePath(ctx, qb, hash, item.newPath, addedOn); err != nil {
 			return fmt.Errorf("confirm renamed qB file %s: %w", item.newPath, err)
 		}
 	}
@@ -216,13 +225,16 @@ func (a *App) applyRecoveryFileMappings(ctx context.Context, qb *qbittorrent.Cli
 }
 
 // waitRecoveryTorrentFilePath 等待 qB 文件列表反映重命名结果。
-func waitRecoveryTorrentFilePath(ctx context.Context, qb *qbittorrent.Client, hash, expectedPath string) error {
+func waitRecoveryTorrentFilePath(ctx context.Context, qb *qbittorrent.Client, hash, expectedPath string, addedOn int64) error {
 	expected, ok := normalizeRecoveryRelativePath(expectedPath)
 	if !ok {
 		return fmt.Errorf("invalid qB file path %s", expectedPath)
 	}
 	var lastErr error
 	for attempt := 0; attempt < 10; attempt++ {
+		if _, err := recoveryTorrent(ctx, qb, hash, addedOn); err != nil {
+			return err
+		}
 		contents, err := qb.GetTorrentContents(ctx, hash, nil)
 		if err == nil {
 			for _, content := range contents {
@@ -247,9 +259,12 @@ func waitRecoveryTorrentFilePath(ctx context.Context, qb *qbittorrent.Client, ha
 	return fmt.Errorf("timed out waiting for qB file path %s", expectedPath)
 }
 
-func waitRecoveryTorrentContents(ctx context.Context, qb *qbittorrent.Client, hash string) ([]qbittorrent.TorrentContent, error) {
+func waitRecoveryTorrentContents(ctx context.Context, qb *qbittorrent.Client, hash string, addedOn int64) ([]qbittorrent.TorrentContent, error) {
 	var lastErr error
 	for attempt := 0; attempt < 10; attempt++ {
+		if _, err := recoveryTorrent(ctx, qb, hash, addedOn); err != nil {
+			return nil, err
+		}
 		contents, err := qb.GetTorrentContents(ctx, hash, nil)
 		if err == nil && len(contents) > 0 {
 			return contents, nil

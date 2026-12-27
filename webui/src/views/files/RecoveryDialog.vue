@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { RotateCcw, Search } from '@lucide/vue';
-import { computed, ref } from 'vue';
+import { computed, ref, watch } from 'vue';
 import {
   NAlert,
   NButton,
@@ -36,6 +36,21 @@ const recoveryActioning = ref(false);
 const recoveryError = ref('');
 const recoveryResult = ref<RecoveryResult | null>(null);
 
+let previewSeq = 0;
+const busy = computed(() => recovering.value || recoveryActioning.value);
+
+function clearPreview() {
+  previewSeq++;
+  previewing.value = false;
+  recoveryPreview.value = null;
+  selectedMatchKey.value = '';
+  recoveryResult.value = null;
+  recoveryError.value = '';
+}
+
+// 同步失效，避免打开扫描候选时下一轮更新又清掉传入的预览。
+watch([recoveryMode, recoverySiteID, torrentURL], clearPreview, { flush: 'sync' });
+
 const siteOptions = computed(() => props.sites.map((site) => ({ label: site.name, value: site.id })));
 const categoryOptions = computed(() => [
   { label: '自动判断 / qB 默认分类', value: '' },
@@ -44,6 +59,16 @@ const categoryOptions = computed(() => [
     value: category.name,
   })),
 ]);
+const searchWarnings = computed(() =>
+  (recoveryPreview.value?.search_attempts ?? [])
+    .filter((attempt) => attempt.status === 'failed' || attempt.error || attempt.files_failed > 0)
+    .map((attempt) => {
+      const site = props.sites.find((site) => site.id === attempt.site_id)?.name || attempt.site_id;
+      const reason =
+        attempt.error || (attempt.files_failed > 0 ? `${attempt.files_failed} 个种子文件获取失败` : '站点搜索失败');
+      return `${site}：${reason}`;
+    }),
+);
 const matchOptions = computed(() => recoveryPreview.value?.matches ?? []);
 const selectedMatch = computed<RecoveryMatch | null>(() => {
   if (!recoveryPreview.value) return null;
@@ -77,6 +102,7 @@ async function loadCategories() {
 }
 
 async function openRecovery(path: string, existingPreview?: RecoveryPreview) {
+  clearPreview();
   recoveryPath.value = path;
   recoveryMode.value = existingPreview?.search_mode === 'database' ? 'database' : 'database_then_site';
   recoverySiteID.value = null;
@@ -84,8 +110,6 @@ async function openRecovery(path: string, existingPreview?: RecoveryPreview) {
   recoveryCategory.value = existingPreview?.category ?? null;
   recoveryPreview.value = existingPreview ?? null;
   selectedMatchKey.value = existingPreview?.matches.length === 1 ? matchKey(existingPreview.matches[0]) : '';
-  recoveryError.value = '';
-  recoveryResult.value = null;
   recoveryOpen.value = true;
   await loadCategories();
 }
@@ -96,11 +120,10 @@ async function previewRecovery() {
     recoveryError.value = '数据库大小索引尚未就绪，请先手动重建一次；仅站点网页和直接 URL 不受影响。';
     return;
   }
+  clearPreview();
+  const seq = previewSeq;
+  const requestedCategory = recoveryCategory.value;
   previewing.value = true;
-  recoveryError.value = '';
-  recoveryResult.value = null;
-  recoveryPreview.value = null;
-  selectedMatchKey.value = '';
   try {
     const siteIDs = recoverySiteID.value ? [recoverySiteID.value] : undefined;
     const preview = await api.previewRecovery({
@@ -108,15 +131,16 @@ async function previewRecovery() {
       site_ids: siteIDs,
       search_mode: recoveryMode.value === 'url' ? undefined : recoveryMode.value,
       torrent_url: recoveryMode.value === 'url' ? torrentURL.value.trim() : undefined,
-      category: recoveryCategory.value || undefined,
+      category: requestedCategory || undefined,
     });
+    if (seq !== previewSeq) return;
     recoveryPreview.value = preview;
-    recoveryCategory.value = preview.category ?? recoveryCategory.value;
+    if (recoveryCategory.value === requestedCategory) recoveryCategory.value = preview.category ?? requestedCategory;
     if (preview.matches.length === 1) selectedMatchKey.value = matchKey(preview.matches[0]);
   } catch (error) {
-    recoveryError.value = error instanceof Error ? error.message : '恢复预览失败';
+    if (seq === previewSeq) recoveryError.value = error instanceof Error ? error.message : '恢复预览失败';
   } finally {
-    previewing.value = false;
+    if (seq === previewSeq) previewing.value = false;
   }
 }
 
@@ -129,6 +153,7 @@ async function recover() {
     const result = await api.recoverFolder({
       path: recoveryPath.value,
       site_id: recoveryMode.value === 'url' ? (recoverySiteID.value ?? undefined) : match.torrent.site_id,
+      expected_info_hash: match.info_hash_v1 || undefined,
       torrent_id: recoveryMode.value === 'url' ? undefined : match.torrent.id,
       search_mode: recoveryMode.value === 'url' ? undefined : recoveryMode.value,
       torrent_url: recoveryMode.value === 'url' ? torrentURL.value.trim() : undefined,
@@ -174,17 +199,19 @@ defineExpose({ open: openRecovery });
     preset="card"
     title="尝试恢复 qB 任务"
     class="recovery-modal"
+    :mask-closable="!busy"
+    :closable="!busy"
+    :close-on-esc="!busy"
+    :content-style="{ maxHeight: 'max(160px, calc(100dvh - 200px))', overflowY: 'auto' }"
     style="width: min(720px, calc(100vw - 32px))"
   >
-    <NAlert type="info" :bordered="false" class="modal-alert">
-      目标：{{ recoveryPath }}。预览只读取目录和 torrent；点击“确认恢复”后才会写入 qB。
-    </NAlert>
+    <p class="recovery-path">目标：{{ recoveryPath }}</p>
     <NAlert v-if="recoveryError" type="error" :bordered="false" class="modal-alert">{{ recoveryError }}</NAlert>
     <NAlert v-if="recoveryResult && !recoveryResult.started" type="warning" :bordered="false" class="modal-alert">
       任务只添加了一次并保持暂停。强制校验尝试 {{ recoveryResult.recheck_attempts }} 次，当前状态
       {{ recoveryResult.qb_status.state }}；可选择仍然启动，或仅删除 qB 任务并保留文件。
     </NAlert>
-    <NForm label-placement="top">
+    <NForm label-placement="top" :disabled="busy">
       <NFormItem label="候选来源">
         <NRadioGroup v-model:value="recoveryMode">
           <NRadioButton v-for="option in recoveryModeOptions" :key="option.value" :value="option.value">{{
@@ -193,7 +220,7 @@ defineExpose({ open: openRecovery });
           <NRadioButton value="url">直接 torrent URL</NRadioButton>
         </NRadioGroup>
       </NFormItem>
-      <NFormItem label="站点（可选；留空时遍历全部站点或按 URL 自动识别）">
+      <NFormItem label="站点（可选）">
         <NSelect v-model:value="recoverySiteID" clearable filterable :options="siteOptions" />
       </NFormItem>
       <NFormItem v-if="recoveryMode === 'url'" label="Torrent 下载 URL">
@@ -206,9 +233,9 @@ defineExpose({ open: openRecovery });
 
     <NSpace>
       <NButton
-        type="primary"
+        :type="selectedMatch || recoveryResult ? 'default' : 'primary'"
         :loading="previewing"
-        :disabled="(recoveryMode === 'url' && !torrentURL.trim()) || (recoveryNeedsIndex && !sizeIndexReady)"
+        :disabled="busy || (recoveryMode === 'url' && !torrentURL.trim()) || (recoveryNeedsIndex && !sizeIndexReady)"
         data-testid="preview-recovery"
         @click="previewRecovery"
       >
@@ -225,9 +252,12 @@ defineExpose({ open: openRecovery });
       </NTag>
     </NSpace>
 
+    <NAlert v-if="searchWarnings.length" type="warning" :bordered="false" class="modal-alert">
+      {{ searchWarnings.join('；') }}
+    </NAlert>
     <div v-if="matchOptions.length" class="match-list">
       <label v-for="match in matchOptions" :key="matchKey(match)" class="match-option">
-        <input v-model="selectedMatchKey" type="radio" :value="matchKey(match)" />
+        <input v-model="selectedMatchKey" type="radio" :disabled="busy" :value="matchKey(match)" />
         <span
           ><strong>{{ match.original_name }}</strong
           ><small
@@ -255,10 +285,10 @@ defineExpose({ open: openRecovery });
           @click="controlFailedRecovery('start')"
           >仍然开始任务</NButton
         >
-        <NButton :disabled="recovering" @click="recoveryOpen = false">取消</NButton>
+        <NButton :disabled="busy" @click="recoveryOpen = false">取消</NButton>
         <NButton
           v-if="!recoveryResult"
-          type="primary"
+          :type="selectedMatch ? 'primary' : 'default'"
           :loading="recovering"
           :disabled="!selectedMatch"
           data-testid="confirm-recovery"
@@ -273,11 +303,20 @@ defineExpose({ open: openRecovery });
 </template>
 
 <style scoped>
+.recovery-path {
+  color: #667085;
+  overflow-wrap: anywhere;
+  margin-bottom: 12px;
+}
+.match-option strong {
+  overflow-wrap: anywhere;
+}
 .modal-alert {
   margin-bottom: 14px;
 }
 .match-list {
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
   gap: 8px;
   margin-top: 16px;
 }
@@ -301,5 +340,12 @@ defineExpose({ open: openRecovery });
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
+}
+@media (max-width: 720px) {
+  .recovery-modal :deep(.n-radio-group) {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 4px;
+  }
 }
 </style>

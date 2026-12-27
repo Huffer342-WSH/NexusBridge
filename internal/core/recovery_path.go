@@ -9,6 +9,44 @@ import (
 	"strings"
 )
 
+func newRecoveryTarget(path string, isFile bool) recoveryTarget {
+	return recoveryTarget{Path: path, SearchName: filepath.Base(path), IsFile: isFile, DiskFiles: map[string]int64{}, DiskFilePaths: map[string]string{}}
+}
+
+func recoveryFileInfo(entry os.DirEntry, path string) (os.FileInfo, error) {
+	info, err := entry.Info()
+	if err != nil {
+		return nil, err
+	}
+	if !info.Mode().IsRegular() {
+		return nil, fmt.Errorf("recovery path contains non-regular file: %s", path)
+	}
+	return info, nil
+}
+
+// addDiskFile 让扫描与执行使用相同的相对路径校验，拒绝规范化后重名的文件。
+func (target *recoveryTarget) addDiskFile(path string, size int64) error {
+	relative := filepath.Base(path)
+	if !target.IsFile {
+		var err error
+		relative, err = filepath.Rel(target.Path, path)
+		if err != nil {
+			return err
+		}
+	}
+	relative = filepath.ToSlash(relative)
+	normalized, ok := normalizeRecoveryRelativePath(relative)
+	if !ok {
+		return fmt.Errorf("invalid recovery relative path: %s", relative)
+	}
+	if _, exists := target.DiskFiles[normalized]; exists {
+		return fmt.Errorf("duplicate recovery relative path: %s", relative)
+	}
+	target.DiskFiles[normalized] = size
+	target.DiskFilePaths[normalized] = relative
+	return nil
+}
+
 func scanRecoveryPath(value string) (recoveryTarget, error) {
 	value = strings.TrimSpace(value)
 	if value == "" {
@@ -23,21 +61,14 @@ func scanRecoveryPath(value string) (recoveryTarget, error) {
 	if err != nil {
 		return recoveryTarget{}, fmt.Errorf("inspect recovery path: %w", err)
 	}
-	if info.Mode().IsRegular() {
-		relative, ok := normalizeRecoveryRelativePath(filepath.Base(target))
-		if !ok {
-			return recoveryTarget{}, fmt.Errorf("invalid recovery file name: %s", filepath.Base(target))
-		}
-		return recoveryTarget{
-			Path: target, SearchName: filepath.Base(target), DiskFiles: map[string]int64{relative: info.Size()},
-			DiskFilePaths: map[string]string{relative: filepath.Base(target)}, IsFile: true,
-		}, nil
+	result := newRecoveryTarget(target, info.Mode().IsRegular())
+	if result.IsFile {
+		err = result.addDiskFile(target, info.Size())
+		return result, err
 	}
 	if !info.IsDir() {
 		return recoveryTarget{}, fmt.Errorf("recovery path must be a regular file or directory")
 	}
-	files := map[string]int64{}
-	filePaths := map[string]string{}
 	err = filepath.WalkDir(target, func(path string, entry os.DirEntry, walkErr error) error {
 		if walkErr != nil {
 			return walkErr
@@ -45,29 +76,16 @@ func scanRecoveryPath(value string) (recoveryTarget, error) {
 		if entry.IsDir() {
 			return nil
 		}
-		info, err := entry.Info()
+		info, err := recoveryFileInfo(entry, path)
 		if err != nil {
 			return err
 		}
-		if !info.Mode().IsRegular() {
-			return fmt.Errorf("recovery path contains non-regular file: %s", path)
-		}
-		relative, err := filepath.Rel(target, path)
-		if err != nil {
-			return err
-		}
-		normalized, ok := normalizeRecoveryRelativePath(filepath.ToSlash(relative))
-		if !ok {
-			return fmt.Errorf("invalid recovery relative path: %s", relative)
-		}
-		files[normalized] = info.Size()
-		filePaths[normalized] = filepath.ToSlash(relative)
-		return nil
+		return result.addDiskFile(path, info.Size())
 	})
 	if err != nil {
 		return recoveryTarget{}, err
 	}
-	return recoveryTarget{Path: target, SearchName: filepath.Base(target), DiskFiles: files, DiskFilePaths: filePaths}, nil
+	return result, nil
 }
 
 func normalizeRecoveryRelativePath(value string) (string, bool) {

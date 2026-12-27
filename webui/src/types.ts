@@ -648,6 +648,7 @@ export type RecoveryPreviewRequest = {
 
 export type RecoveryRequest = {
   path: string;
+  expected_info_hash?: string;
   site_id?: string;
   torrent_id?: string;
   search_mode?: RecoverySearchMode;
@@ -724,6 +725,21 @@ export type RecoveryActionResult = {
   qb_status?: QBTorrentStatus;
 };
 
+export type FileBrowseRequest = {
+  path?: string;
+  include_qb?: boolean;
+  qb_mode?: '' | 'sync' | 'cached';
+  refresh_qb?: boolean;
+};
+
+export type FileFavorite = {
+  path: string;
+  name?: string;
+};
+
+export type FileFavoritesResult = { items: FileFavorite[] };
+export type SaveFileFavoritesRequest = { items: FileFavorite[] };
+
 export type FileQBTask = {
   hash: string;
   name: string;
@@ -750,6 +766,8 @@ export type FileBrowseResult = {
   is_root: boolean;
   qb_connected: boolean;
   qb_error?: string;
+  qb_syncing?: boolean;
+  qb_synced_at?: string;
   entries: FileEntry[];
 };
 
@@ -780,6 +798,7 @@ export type RecoveryScanResult = {
 
 export type RecoveryBatchItemRequest = {
   path: string;
+  expected_info_hash?: string;
   site_id: string;
   torrent_id: string;
   category?: string;

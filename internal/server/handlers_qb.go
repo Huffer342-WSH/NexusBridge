@@ -130,18 +130,24 @@ func (s *Server) handleQBCover(w http.ResponseWriter, r *http.Request) {
 // handleDeleteQBTorrent 删除单个 qB 任务，并显式传递是否同时删除下载文件。
 func (s *Server) handleDeleteQBTorrent(w http.ResponseWriter, r *http.Request) {
 	var body struct {
-		DeleteFiles bool `json:"delete_files"`
+		DeleteFiles *bool `json:"delete_files"`
 	}
 	if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
 		writeError(w, http.StatusBadRequest, err)
 		return
 	}
-	err := s.torrents.DeleteQBTorrent(r.Context(), chi.URLParam(r, "hash"), body.DeleteFiles)
+	if body.DeleteFiles == nil {
+		writeError(w, http.StatusBadRequest, errors.New("delete_files is required"))
+		return
+	}
+	err := s.torrents.DeleteQBTorrent(r.Context(), chi.URLParam(r, "hash"), *body.DeleteFiles)
 	switch {
 	case errors.Is(err, core.ErrInvalidQBTorrentHash):
 		writeError(w, http.StatusBadRequest, err)
 	case errors.Is(err, core.ErrQBTorrentNotFound):
 		writeError(w, http.StatusNotFound, err)
+	case errors.Is(err, core.ErrQBDeleteFilesBlocked):
+		writeError(w, http.StatusConflict, err)
 	case err != nil:
 		writeError(w, http.StatusBadGateway, err)
 	default:

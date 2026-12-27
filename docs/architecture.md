@@ -228,7 +228,7 @@ flowchart LR
 | 应用组装 | `app.go`、`services.go`、`converters.go`、`helpers.go` |
 | 站点、种子、媒体库、剧集与播放 | `site_catalog.go`、`site_requests.go`、`site_attendance.go`、`site_fetch.go`、`site_schedule.go`、`scheduler.go`、`torrent_*.go`、`media_libraries.go`、`series.go`、`series_episode.go`、`playback.go`、`playback_audio.go`、`playback_subtitles.go`、`playback_external_subtitles.go`、`subtitle_automation.go`、`video_thumbnails.go`、`covers.go`、`cover_images.go` |
 | 下载与 qB | `manual_files.go`、`qb_files.go`、`qb_file_delete.go`、`qb_management.go`、`qb_videos.go`、`qb_cover.go`、`videos.go`、`qb.go`、`qb_catalog.go`、`qb_poll.go`、`qb_sync.go` |
-| 文件与恢复 | `file_manager.go`、`torrent_size_index.go`、`recovery*.go` |
+| 文件与恢复 | `file_manager.go`、`qb_file_index.go`、`file_favorites.go`、`torrent_size_index.go`、`recovery*.go` |
 | 网络代理与 [Mihomo 实例管理](config.md#mihomo-代理订阅) | `network.go`、`mihomo.go`、`mihomo_controller.go`、`mihomo_preview.go`、`mihomo_apply.go` |
 | 领域模型 | `models_site.go`、`models_torrent.go`、`models_media_library.go`、`models_series.go`、`models_playback.go`、`models_qb_catalog.go`、`models_download.go`、`models_recovery.go`、`models_qb_sync.go` |
 

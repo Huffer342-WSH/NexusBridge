@@ -189,6 +189,8 @@ func (s *Server) Handler() http.Handler {
 	r.Get("/api/qb/tags", s.handleQBTags)
 	r.Post("/api/qb/tags", s.handleCreateQBTags)
 	r.Post("/api/files/browse", s.handleBrowseFiles)
+	r.Get("/api/files/favorites", s.handleListFileFavorites)
+	r.Put("/api/files/favorites", s.handleSaveFileFavorites)
 	r.Post("/api/qb/recovery/preview", s.handlePreviewRecovery)
 	r.Post("/api/qb/recovery", s.handleRecoverFolder)
 	r.Post("/api/qb/recovery/{hash}/action", s.handleRecoveryAction)

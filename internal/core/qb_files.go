@@ -191,14 +191,14 @@ func (a *App) UpdateQBFiles(ctx context.Context, hash string, req QBFileRequest)
 		return QBFileList{}, err
 	}
 	defer func() {
-		a.invalidateQBPoll()
+		a.invalidateQBPoll(hash)
 		a.qbVideos.mu.Lock()
 		delete(a.qbVideos.files, hash)
 		a.qbVideos.mu.Unlock()
 	}()
 	switch req.Action {
 	case "delete":
-		err = deleteQBFiles(ctx, qb, task, files, req.Files, desired)
+		err = a.deleteQBFiles(ctx, qb, task, files, req.Files, desired)
 	case "priority", "download", "redownload":
 		if req.Action != "priority" {
 			for _, p := range desired {

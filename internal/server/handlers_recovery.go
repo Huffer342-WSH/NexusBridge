@@ -2,6 +2,7 @@ package server
 
 import (
 	"encoding/json"
+	"errors"
 	"net/http"
 
 	"github.com/go-chi/chi/v5"
@@ -19,6 +20,35 @@ func (s *Server) handleBrowseFiles(w http.ResponseWriter, r *http.Request) {
 	result, err := s.recovery.BrowseFiles(r.Context(), request)
 	if err != nil {
 		writeError(w, http.StatusBadRequest, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, result)
+}
+
+// handleListFileFavorites 返回本实例共享的目录收藏。
+func (s *Server) handleListFileFavorites(w http.ResponseWriter, r *http.Request) {
+	result, err := s.recovery.ListFileFavorites(r.Context())
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, result)
+}
+
+// handleSaveFileFavorites 校验并替换全部目录收藏。
+func (s *Server) handleSaveFileFavorites(w http.ResponseWriter, r *http.Request) {
+	var req core.SaveFileFavoritesRequest
+	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+		writeError(w, http.StatusBadRequest, err)
+		return
+	}
+	result, err := s.recovery.SaveFileFavorites(r.Context(), req)
+	if err != nil {
+		status := http.StatusInternalServerError
+		if errors.Is(err, core.ErrInvalidFileFavorites) {
+			status = http.StatusBadRequest
+		}
+		writeError(w, status, err)
 		return
 	}
 	writeJSON(w, http.StatusOK, result)
@@ -54,7 +84,7 @@ func (s *Server) handleRecoverFolder(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusAccepted, result)
 }
 
-// handleRecoveryAction 启动或删除校验失败后保留的 qB 任务。
+// handleRecoveryAction 启动或仅移除待人工处理的暂停恢复任务。
 func (s *Server) handleRecoveryAction(w http.ResponseWriter, r *http.Request) {
 	var request core.RecoveryActionRequest
 	if err := json.NewDecoder(r.Body).Decode(&request); err != nil {
@@ -62,6 +92,10 @@ func (s *Server) handleRecoveryAction(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	result, err := s.recovery.ControlRecoveryTorrent(r.Context(), chi.URLParam(r, "hash"), request.Action)
+	if errors.Is(err, core.ErrRecoveryNotPending) {
+		writeError(w, http.StatusConflict, err)
+		return
+	}
 	if err != nil {
 		writeError(w, http.StatusBadRequest, err)
 		return

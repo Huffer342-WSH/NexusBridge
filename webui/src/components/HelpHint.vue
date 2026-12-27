@@ -4,20 +4,22 @@ import { CircleAlert } from '@lucide/vue';
 import { ref } from 'vue';
 import { NButton, NIcon, NPopover } from 'naive-ui';
 withDefaults(defineProps<{ label?: string }>(), { label: '查看说明' });
-const visible = ref(false);
+const hovered = ref(false);
 const pinned = ref(false);
 function close() {
-  visible.value = false;
+  hovered.value = false;
   pinned.value = false;
 }
 </script>
 <template>
   <NPopover
-    trigger="manual"
-    :show="visible"
+    trigger="hover"
+    to="body"
+    :delay="0"
+    :show="hovered || pinned"
+    @update:show="hovered = $event"
     placement="top"
     :style="{ maxWidth: 'min(360px, calc(100vw - 32px))' }"
-    @clickoutside="close"
   >
     <template #trigger>
       <NButton
@@ -25,15 +27,10 @@ function close() {
         circle
         size="small"
         :aria-label="label"
-        :aria-expanded="visible"
-        @mouseenter="visible = true"
-        @mouseleave="!pinned && (visible = false)"
-        @blur="!pinned && (visible = false)"
-        @click.stop="
-          pinned = !pinned;
-          visible = pinned;
-        "
-        @keydown.esc="close"
+        :aria-expanded="hovered || pinned"
+        @click="pinned ? close() : (pinned = true)"
+        @blur="close"
+        @keydown.esc.stop="close"
       >
         <template #icon><NIcon :component="CircleAlert" /></template>
       </NButton>

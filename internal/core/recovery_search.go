@@ -109,6 +109,24 @@ func (a *App) searchRecoverySite(ctx context.Context, siteID, keyword string, ta
 	return torrents, attempt
 }
 
+// recoverySearchFailure 汇总无匹配时的站点故障，保留部分关键词或种子文件下载失败的诊断。
+func recoverySearchFailure(attempts []RecoverySearchAttempt) string {
+	var failures []string
+	for _, attempt := range attempts {
+		reason := attempt.Error
+		if reason == "" && attempt.FilesFailed > 0 {
+			reason = fmt.Sprintf("%d 个种子文件下载失败", attempt.FilesFailed)
+		}
+		if reason == "" && attempt.Status == "failed" {
+			reason = "站点搜索失败"
+		}
+		if reason != "" {
+			failures = append(failures, attempt.SiteID+": "+reason)
+		}
+	}
+	return strings.Join(failures, "；")
+}
+
 func recoverySiteSizeCompatible(reported, target int64) bool {
 	if reported <= 0 || target <= 0 {
 		return true

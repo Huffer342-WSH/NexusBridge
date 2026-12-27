@@ -46,7 +46,9 @@ func (a *App) ManageQBTorrent(ctx context.Context, hash string, request QBManage
 	} else if !found {
 		return ErrQBTorrentNotFound
 	}
-	defer a.invalidateQBPoll()
+	defer a.invalidateQBPoll(hash)
+	a.qbOwnershipMu.RLock()
+	defer a.qbOwnershipMu.RUnlock()
 	if request.Category != nil {
 		category := *request.Category
 		if category != "" {

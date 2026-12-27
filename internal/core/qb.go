@@ -74,6 +74,7 @@ func (a *App) SaveQBittorrentConfig(ctx context.Context, cfg config.QBittorrentC
 	a.qbConfigMu.Lock()
 	a.cfg.QBittorrent = nonSecret
 	a.qbConfigMu.Unlock()
+	a.resetQBFileIndex()
 	if err := a.applyNetworkConfig(ctx); err != nil {
 		return config.QBittorrentConfig{}, err
 	}

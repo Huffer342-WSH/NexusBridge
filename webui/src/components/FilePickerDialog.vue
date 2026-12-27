@@ -4,7 +4,8 @@ import { ChevronUp, File, Folder, RefreshCw } from '@lucide/vue';
 import { computed, ref, watch } from 'vue';
 import { NAlert, NButton, NEmpty, NIcon, NInput, NSpin } from 'naive-ui';
 import { api } from '../api';
-import type { FileBrowseResult, FileEntry } from '../types';
+import type { FileBrowseResult, FileEntry, FileFavorite } from '../types';
+import FileFavoritesBar from '../views/files/FileFavoritesBar.vue';
 import ResizableModal from './ResizableModal.vue';
 import MediaThumbnail from './MediaThumbnail.vue';
 
@@ -38,6 +39,9 @@ const browser = ref<FileBrowseResult>({
   qb_connected: false,
   entries: [],
 });
+const favorites = ref<FileFavorite[]>([]);
+let browseSeq = 0;
+let openSeq = 0;
 const pathDraft = ref('');
 const selectedPath = ref('');
 const browsing = ref(false);
@@ -70,26 +74,39 @@ function saveLastPath(path: string) {
   }
 }
 
-async function browse(path: string, preserveError = false) {
-  if (browsing.value) return false;
+async function browse(path: string) {
+  const seq = ++browseSeq;
   browsing.value = true;
-  if (!preserveError) error.value = '';
+  error.value = '';
   try {
-    const result = await api.browseFiles(path.trim());
+    const result = await api.browseFiles(path.trim(), { include_qb: false });
+    if (seq !== browseSeq) return;
     browser.value = result;
     pathDraft.value = result.path;
     selectedPath.value = '';
     saveLastPath(result.path);
     return true;
   } catch (reason) {
+    if (seq !== browseSeq) return;
     error.value = reason instanceof Error ? reason.message : '无法读取目录';
     return false;
   } finally {
-    browsing.value = false;
+    if (seq === browseSeq) browsing.value = false;
+  }
+}
+
+async function loadFavorites(seq: number) {
+  try {
+    const result = await api.getFileFavorites();
+    if (seq === openSeq) favorites.value = result.items;
+  } catch {
+    // 收藏不可用时仍可按路径选择。
   }
 }
 
 async function initialize() {
+  favorites.value = [];
+  void loadFavorites(openSeq);
   browser.value = {
     path: '',
     is_root: true,
@@ -105,7 +122,7 @@ async function initialize() {
     await browse('');
     return;
   }
-  if (await browse(startPath)) return;
+  if ((await browse(startPath)) !== false) return;
   if (!explicitPath) {
     const rememberedError = error.value;
     if (await browse('')) {
@@ -155,6 +172,8 @@ function formatBytes(value = 0) {
 watch(
   () => props.show,
   (show) => {
+    openSeq++;
+    browseSeq++;
     if (show) void initialize();
   },
   { immediate: true },
@@ -173,29 +192,25 @@ watch(
   >
     <div class="file-picker-dialog-body">
       <div class="file-picker-toolbar">
-        <NButton
-          aria-label="上一级"
-          title="上一级"
-          :disabled="!browser.parent || browsing"
-          @click="browse(browser.parent || '')"
-        >
+        <NButton aria-label="上一级" title="上一级" :disabled="!browser.path" @click="browse(browser.parent || '')">
           <template #icon><NIcon :component="ChevronUp" /></template>
         </NButton>
         <NInput v-model:value="pathDraft" placeholder="输入作为起点的本机绝对目录" @keyup.enter="browse(pathDraft)" />
-        <NButton type="primary" :loading="browsing" @click="browse(pathDraft)">打开</NButton>
-        <NButton aria-label="刷新" title="刷新" :loading="browsing" @click="browse(browser.path)">
+        <NButton :loading="browsing" @click="browse(pathDraft)">打开</NButton>
+        <NButton aria-label="刷新" title="刷新" :disabled="browsing" @click="browse(browser.path)">
           <template #icon><NIcon :component="RefreshCw" /></template>
         </NButton>
       </div>
 
+      <FileFavoritesBar :items="favorites" :path="browser.path" @navigate="browse" />
       <NAlert v-if="error" type="error" :bordered="false">{{ error }}</NAlert>
       <p class="file-picker-hint">
         {{
           !selectable
-            ? '当前为只读浏览；双击目录可进入，不能在这里替换剧集目录。'
+            ? '只读浏览，双击进入目录'
             : mode === 'directory'
-              ? '单击目录可选中，双击进入；未选中子目录时将选择当前目录。'
-              : '单击文件可选中，双击文件立即确认；双击目录可进入。'
+              ? '双击进入目录，未选中时使用当前目录'
+              : '双击进入目录或选定文件'
         }}
       </p>
 
@@ -258,6 +273,7 @@ watch(
   min-height: 0;
   flex: 1;
   flex-direction: column;
+  gap: 8px;
 }
 
 .file-picker-toolbar {
@@ -268,7 +284,7 @@ watch(
 }
 
 .file-picker-hint {
-  margin: 10px 0;
+  margin: 0;
   color: #667085;
   font-size: 13px;
 }

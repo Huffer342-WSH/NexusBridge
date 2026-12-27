@@ -27,6 +27,8 @@ type App struct {
 	qbConfigMu           sync.RWMutex
 	qbPollMu             sync.Mutex
 	qbVideos             qbVideoCache
+	qbFiles              qbFileIndex
+	qbOwnershipMu        sync.RWMutex // 仅在 hashMutex 内持有，删除文件独占，新增和变更归属共享。
 	qbPollRID            int
 	qbPollRevision       int
 	qbVideoRevision      int
@@ -62,6 +64,8 @@ type App struct {
 	siteLocks            map[string]*contextMutex
 	hashLockMu           sync.Mutex
 	hashLocks            map[string]*contextMutex
+	recoveryMu           sync.Mutex
+	pendingRecoveries    map[string]pendingRecovery
 	seriesLockMu         sync.Mutex
 	seriesLocks          map[string]*contextMutex
 	fetchMu              sync.Mutex
@@ -102,6 +106,7 @@ func NewApp(ctx context.Context, cfg config.Config) (*App, error) {
 		pinnedBySite:   map[string]map[storage.TorrentKey]int{},
 		automationWake: make(chan struct{}, 1), siteLocks: map[string]*contextMutex{},
 		hashLocks: map[string]*contextMutex{}, seriesLocks: map[string]*contextMutex{},
+		pendingRecoveries:    make(map[string]pendingRecovery),
 		coverDecodeSlots:     make(chan struct{}, 2),
 		subtitlePrewarm:      make(chan struct{}, 2),
 		subtitleQueued:       map[string]struct{}{},
@@ -172,6 +177,7 @@ func (a *App) startStorageMaintenance() {
 // Close 关闭应用持有的资源。
 func (a *App) Close() error {
 	a.cancel()
+	a.qbFiles.wait()
 	a.automationMu.Lock()
 	cancel := a.automationCancel
 	a.automationMu.Unlock()

@@ -1403,6 +1403,7 @@ paths:
     delete:
       tags: [qbittorrent]
       summary: 删除单个 qB 任务并选择是否同时删除下载文件
+      description: delete_files 为 true 时实时核对文件归属。文件共享或无法确认独占时返回 409，任务与文件均保留。
       requestBody:
         required: true
         content:
@@ -1419,6 +1420,8 @@ paths:
         "400":
           $ref: "#/components/responses/Error"
         "404":
+          $ref: "#/components/responses/Error"
+        "409":
           $ref: "#/components/responses/Error"
         "502":
           $ref: "#/components/responses/Error"
@@ -2027,6 +2030,39 @@ paths:
           $ref: "#/components/responses/Error"
         "502":
           $ref: "#/components/responses/Error"
+  /api/files/favorites:
+    get:
+      tags: [qbittorrent]
+      summary: 读取本实例共享的目录收藏
+      responses:
+        "200":
+          description: 按保存顺序返回目录收藏，初始为空数组
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/FileFavoritesResult"
+        "500":
+          $ref: "#/components/responses/Error"
+    put:
+      tags: [qbittorrent]
+      summary: 全量替换目录收藏，空数组清空收藏
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/SaveFileFavoritesRequest"
+      responses:
+        "200":
+          description: 按规范路径去重并保留首项的有序收藏
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/FileFavoritesResult"
+        "400":
+          $ref: "#/components/responses/Error"
+        "500":
+          $ref: "#/components/responses/Error"
   /api/files/browse:
     post:
       tags: [qbittorrent]
@@ -2095,6 +2131,7 @@ paths:
     post:
       tags: [qbittorrent]
       summary: 只读扫描目录中的疑似丢失 qB 任务
+      description: 扫描前核对 qB 任务列表，归属读取失败返回 400。跳过已归属文件，混合目录只扫描子项。目录内容不完整或无匹配且站点搜索失败时，条目返回 error 和原因。
       requestBody:
         required: true
         content:
@@ -2158,7 +2195,8 @@ paths:
           pattern: "^[a-fA-F0-9]{40}$"
     post:
       tags: [qbittorrent]
-      summary: 处理校验失败后保留的恢复任务
+      summary: 处理校验或启动失败后保留的暂停恢复任务
+      description: 仅限当前服务进程登记的待处理任务。未登记、已移除、任务已变化或未暂停时返回 409。成功后登记失效。
       requestBody:
         required: true
         content:
@@ -2173,6 +2211,8 @@ paths:
               schema:
                 $ref: "#/components/schemas/RecoveryActionResult"
         "400":
+          $ref: "#/components/responses/Error"
+        "409":
           $ref: "#/components/responses/Error"
 components:
   parameters:
@@ -3117,6 +3157,10 @@ components:
         torrent_id:
           type: string
           description: 多个完整大小集合匹配候选之间的可选消歧字段
+        expected_info_hash:
+          type: string
+          pattern: "^[0-9A-Fa-f]{40}$"
+          description: 预览候选的 info_hash_v1。所有来源均按大小写不敏感方式核对，不一致时返回 400，拒绝添加任务。
         search_mode:
           type: string
           enum: [database, site, database_then_site]
@@ -3269,11 +3313,46 @@ components:
           type: boolean
         qb_status:
           $ref: "#/components/schemas/QBTorrentStatus"
+    FileFavorite:
+      type: object
+      required: [path]
+      properties:
+        path:
+          type: string
+          minLength: 1
+          description: 服务端本机绝对目录路径，允许暂时不可访问。
+        name:
+          type: string
+          maxLength: 80
+    FileFavoritesResult:
+      type: object
+      required: [items]
+      properties:
+        items:
+          type: array
+          maxItems: 50
+          items:
+            $ref: "#/components/schemas/FileFavorite"
+    SaveFileFavoritesRequest:
+      $ref: "#/components/schemas/FileFavoritesResult"
     FileBrowseRequest:
       type: object
       properties:
         path:
           type: string
+        include_qb:
+          type: boolean
+          default: true
+          description: 为 false 时仅浏览磁盘，忽略刷新请求。
+        qb_mode:
+          type: string
+          enum: ["", sync, cached]
+          default: sync
+          description: 空串等同 sync。sync 等待索引就绪，cached 在冷启动、过期或失效时立即返回并后台刷新。
+        refresh_qb:
+          type: boolean
+          default: false
+          description: 强制重读任务及文件清单，cached 模式仍立即返回。
     FileQBTask:
       type: object
       required: [hash, name, state, content_path]
@@ -3330,6 +3409,14 @@ components:
           type: boolean
         qb_error:
           type: string
+        qb_syncing:
+          type: boolean
+          default: false
+          description: 索引刷新中，当前归属可能为空或来自旧快照，稍后可用 cached 模式重查。
+        qb_synced_at:
+          type: string
+          format: date-time
+          description: 当前完整归属快照的同步时间，无可用快照时省略。
         entries:
           type: array
           items:
@@ -3397,6 +3484,10 @@ components:
       properties:
         path:
           type: string
+        expected_info_hash:
+          type: string
+          pattern: "^[0-9A-Fa-f]{40}$"
+          description: 扫描候选的 info_hash_v1。忽略大小写核对，不一致时该项失败，继续处理后续项。
         site_id:
           type: string
         torrent_id:

@@ -16,6 +16,8 @@ const (
 	FetchSettingKey = "fetch"
 	// MihomoSettingKey 是 Mihomo 配置目录偏好的存储键。
 	MihomoSettingKey = "mihomo"
+	// FileFavoritesSettingKey 是实例共享的目录收藏存储键。
+	FileFavoritesSettingKey = "file_favorites"
 	// SubtitleScanSettingKey 是所有媒体库共用的字幕扫描设置存储键。
 	SubtitleScanSettingKey = "subtitle_scan"
 )

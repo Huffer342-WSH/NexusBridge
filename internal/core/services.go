@@ -85,6 +85,8 @@ type QBCatalogService interface {
 }
 
 type RecoveryService interface {
+	ListFileFavorites(ctx context.Context) (FileFavoritesResult, error)
+	SaveFileFavorites(ctx context.Context, request SaveFileFavoritesRequest) (FileFavoritesResult, error)
 	BrowseFiles(ctx context.Context, request FileBrowseRequest) (FileBrowseResult, error)
 	PreviewRecovery(ctx context.Context, request RecoveryPreviewRequest) (RecoveryPreview, error)
 	RecoverFolder(ctx context.Context, request RecoveryRequest) (RecoveryResult, error)

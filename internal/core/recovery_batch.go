@@ -61,7 +61,7 @@ func (a *App) RecoverFolders(ctx context.Context, request RecoveryBatchRequest) 
 
 		recovered, err := a.RecoverFolder(ctx, RecoveryRequest{
 			Path: itemResult.Path, SiteID: itemResult.SiteID, TorrentID: itemResult.TorrentID,
-			SearchMode: searchMode, Category: strings.TrimSpace(item.Category),
+			ExpectedInfoHash: item.ExpectedInfoHash, SearchMode: searchMode, Category: strings.TrimSpace(item.Category),
 		})
 		if err != nil {
 			itemResult.Status = "failed"

@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"strings"
+	"time"
 
 	"nexusbridge/internal/qbittorrent"
 )
@@ -127,8 +128,13 @@ func (a *App) SendTorrentDownload(ctx context.Context, req ManualDownloadRequest
 		SavePath: strings.TrimSpace(req.SavePath), Tags: cfg.Tags,
 		Paused: selectFiles,
 	}
-	defer a.invalidateQBPoll()
+	defer a.invalidateQBPoll(hash)
+	a.qbOwnershipMu.RLock()
 	added, err := qb.AddTorrentFileVerifiedResult(ctx, opts)
+	if err == nil && added.Added && added.Torrent.AddedOn == 0 {
+		added.Torrent, err = waitManualTorrentAdded(ctx, qb, hash)
+	}
+	a.qbOwnershipMu.RUnlock()
 	if err != nil {
 		return DownloadResult{}, err
 	}
@@ -137,15 +143,20 @@ func (a *App) SendTorrentDownload(ctx context.Context, req ManualDownloadRequest
 	if !added.Added {
 		result.Status = "exists"
 	} else if selectFiles {
-		if _, err = waitRecoveryTorrentStopped(ctx, qb, hash); err != nil {
+		a.invalidateQBFileIndex(hash)
+		original := added.Torrent
+		if _, err = waitRecoveryTorrentStopped(ctx, qb, hash, original.AddedOn); err != nil {
+			if _, checkErr := recoveryTorrent(ctx, qb, hash, original.AddedOn); checkErr != nil {
+				return DownloadResult{}, checkErr
+			}
 			if stopErr := qb.StopTorrents(ctx, []string{hash}); stopErr != nil {
 				return DownloadResult{}, fmt.Errorf("已添加，无法确认停止，请立即检查 qB：%w", stopErr)
 			}
-			if _, err = waitRecoveryTorrentStopped(ctx, qb, hash); err != nil {
+			if _, err = waitRecoveryTorrentStopped(ctx, qb, hash, original.AddedOn); err != nil {
 				return DownloadResult{}, err
 			}
 		}
-		contents, err := waitRecoveryTorrentContents(ctx, qb, hash)
+		contents, err := waitRecoveryTorrentContents(ctx, qb, hash, original.AddedOn)
 		if err != nil {
 			return DownloadResult{}, fmt.Errorf("已添加并停止，读取文件失败：%w", err)
 		}
@@ -164,4 +175,23 @@ func (a *App) SendTorrentDownload(ctx context.Context, req ManualDownloadRequest
 	}
 	_, _ = a.refreshTorrentQBSnapshot(ctx, t, false)
 	return result, nil
+}
+
+// waitManualTorrentAdded 等待只返回哈希的手动添加请求首次出现在 qB 清单中。
+func waitManualTorrentAdded(ctx context.Context, qb *qbittorrent.Client, hash string) (qbittorrent.TorrentInfo, error) {
+	for attempt := 0; attempt < 10; attempt++ {
+		if attempt > 0 {
+			if err := waitRecoveryPoll(ctx, 200*time.Millisecond); err != nil {
+				return qbittorrent.TorrentInfo{}, err
+			}
+		}
+		torrent, found, err := qb.FindTorrentByHash(ctx, hash)
+		if err != nil {
+			return qbittorrent.TorrentInfo{}, err
+		}
+		if found && torrent.AddedOn != 0 {
+			return torrent, nil
+		}
+	}
+	return qbittorrent.TorrentInfo{}, fmt.Errorf("已提交添加请求，尚无法确认 qB 任务身份")
 }

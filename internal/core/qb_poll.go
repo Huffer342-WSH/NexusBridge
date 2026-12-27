@@ -12,7 +12,8 @@ import (
 )
 
 // invalidateQBPoll 让任务变更后的下一次轮询立即读取增量，保留与 qB 共享的 RID。
-func (a *App) invalidateQBPoll() {
+func (a *App) invalidateQBPoll(hashes ...string) {
+	a.invalidateQBFileIndex(hashes...)
 	a.qbPollMu.Lock()
 	a.qbPollLastAt = time.Time{}
 	a.qbPollMu.Unlock()

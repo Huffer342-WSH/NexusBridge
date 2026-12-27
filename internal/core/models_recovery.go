@@ -13,12 +13,13 @@ type RecoveryPreviewRequest struct {
 
 // RecoveryRequest 按目录、可选站点和检索方式执行 qB 恢复。
 type RecoveryRequest struct {
-	Path       string `json:"path"`
-	SiteID     string `json:"site_id,omitempty"`
-	TorrentID  string `json:"torrent_id,omitempty"`
-	SearchMode string `json:"search_mode,omitempty"`
-	TorrentURL string `json:"torrent_url,omitempty"`
-	Category   string `json:"category,omitempty"`
+	Path             string `json:"path"`
+	SiteID           string `json:"site_id,omitempty"`
+	TorrentID        string `json:"torrent_id,omitempty"`
+	ExpectedInfoHash string `json:"expected_info_hash,omitempty"`
+	SearchMode       string `json:"search_mode,omitempty"`
+	TorrentURL       string `json:"torrent_url,omitempty"`
+	Category         string `json:"category,omitempty"`
 }
 
 // RecoveryMatch 表示一个通过完整文件大小集合匹配的 torrent。
@@ -101,7 +102,10 @@ type TorrentSizeIndexStatus struct {
 
 // FileBrowseRequest 描述文件管理器目录浏览请求。
 type FileBrowseRequest struct {
-	Path string `json:"path,omitempty"`
+	Path      string `json:"path,omitempty"`
+	IncludeQB *bool  `json:"include_qb,omitempty"`
+	QBMode    string `json:"qb_mode,omitempty"`
+	RefreshQB bool   `json:"refresh_qb,omitempty"`
 }
 
 // FileQBTask 描述拥有当前文件系统条目的 qB 任务。
@@ -116,14 +120,14 @@ type FileQBTask struct {
 
 // FileEntry 描述一个可浏览的文件或目录。
 type FileEntry struct {
-	Name       string            `json:"name"`
-	Path       string            `json:"path"`
-	IsDir      bool              `json:"is_dir"`
-	Size       int64             `json:"size,omitempty"`
-	ModifiedAt time.Time         `json:"modified_at,omitempty"`
-	MediaType  PlaybackMediaType `json:"media_type,omitempty"`
-	ThumbnailURL string          `json:"thumbnail_url,omitempty"`
-	QBTasks    []FileQBTask      `json:"qb_tasks"`
+	Name         string            `json:"name"`
+	Path         string            `json:"path"`
+	IsDir        bool              `json:"is_dir"`
+	Size         int64             `json:"size,omitempty"`
+	ModifiedAt   time.Time         `json:"modified_at,omitzero"`
+	MediaType    PlaybackMediaType `json:"media_type,omitempty"`
+	ThumbnailURL string            `json:"thumbnail_url,omitempty"`
+	QBTasks      []FileQBTask      `json:"qb_tasks"`
 }
 
 // FileBrowseResult 返回目录内容和 qB 连接诊断。
@@ -133,6 +137,8 @@ type FileBrowseResult struct {
 	IsRoot      bool        `json:"is_root"`
 	QBConnected bool        `json:"qb_connected"`
 	QBError     string      `json:"qb_error,omitempty"`
+	QBSyncing   bool        `json:"qb_syncing,omitempty"`
+	QBSyncedAt  *time.Time  `json:"qb_synced_at,omitempty"`
 	Entries     []FileEntry `json:"entries"`
 }
 
@@ -166,10 +172,11 @@ type RecoveryScanResult struct {
 
 // RecoveryBatchItemRequest 描述扫描阶段已经唯一选定的恢复候选。
 type RecoveryBatchItemRequest struct {
-	Path      string `json:"path"`
-	SiteID    string `json:"site_id"`
-	TorrentID string `json:"torrent_id"`
-	Category  string `json:"category,omitempty"`
+	ExpectedInfoHash string `json:"expected_info_hash,omitempty"`
+	Path             string `json:"path"`
+	SiteID           string `json:"site_id"`
+	TorrentID        string `json:"torrent_id"`
+	Category         string `json:"category,omitempty"`
 }
 
 // RecoveryBatchRequest 描述一次自动批量恢复请求。

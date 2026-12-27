@@ -123,7 +123,7 @@ flowchart LR
 
 | 表 | 主键 | 主要内容 |
 | --- | --- | --- |
-| `app_settings` | `key` | WebUI/API 保存的键值设置，包括 qB 密码和 API Key |
+| `app_settings` | `key` | WebUI/API 保存的键值设置，包括目录收藏 `file_favorites`、qB 密码和 API Key |
 
 [Mihomo 实例](config.md#mihomo-代理订阅)使用同一张表的两类键，无需单独的订阅表。
 
@@ -192,7 +192,7 @@ progress、state、download_speed、upload_speed、ETA
 peers、seeds、ratio、uploaded、downloaded
 ```
 
-Core 可以在内存模型中短暂持有这些字段并返回 API，但需要最新值时以 qB 响应为准。
+Core 可以在内存模型中短暂持有这些字段并返回 API，但需要最新值时以 qB 响应为准。文件归属索引 `qbFileIndex` 也只保留在内存中，不写入主库或派生索引库。
 
 站点列表中的置顶等级同样只保存在内存：每次第一页抓取成功后替换该站点的置顶快照，用于站点页（`/media`）排序和筛选。`torrents` 与 `torrent_search` 不保存 `sticky_level`，应用重启后需要下一次站点抓取才能恢复置顶展示。
 
