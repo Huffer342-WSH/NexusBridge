@@ -157,10 +157,8 @@ async function openLibrary(item: MediaLibrarySummary) {
   await router.push({ name: 'library-detail', params: { library_id: item.id } });
 }
 
-function openMedia(item: SeriesVideo) {
-  if (!item.available) return;
-  const target = router.resolve({ name: 'playback-file', query: { path: item.path } });
-  window.open(target.href, '_blank', 'noopener,noreferrer');
+function mediaHref(item: SeriesVideo) {
+  return router.resolve({ name: 'playback-file', query: { path: item.path } }).href;
 }
 
 function formatBytes(value = 0) {
@@ -250,22 +248,38 @@ watch(
             </span>
             <NIcon :component="ChevronRight" />
           </button>
-          <button
-            v-for="item in visibleVideos"
-            :key="`media:${item.path}`"
-            type="button"
-            :disabled="!item.available"
-            @click="openMedia(item)"
-          >
-            <MediaThumbnail :src="item.thumbnail_url" :alt="`${item.name} 缩略图`" media-type="video" size="compact" />
-            <span class="library-entry-copy">
-              <strong>{{ item.episode_label || item.name }}</strong>
-              <small :title="mediaDescription(item)"
-                >修改于 {{ displayTime(item.modified_at) }} · {{ mediaDescription(item) }}</small
-              >
-            </span>
-            <NIcon :component="Play" />
-          </button>
+          <template v-for="item in visibleVideos" :key="`media:${item.path}`">
+            <a v-if="item.available" :href="mediaHref(item)" target="_blank" rel="noopener noreferrer">
+              <MediaThumbnail
+                :src="item.thumbnail_url"
+                :alt="`${item.name} 缩略图`"
+                media-type="video"
+                size="compact"
+              />
+              <span class="library-entry-copy">
+                <strong>{{ item.episode_label || item.name }}</strong>
+                <small :title="mediaDescription(item)"
+                  >修改于 {{ displayTime(item.modified_at) }} · {{ mediaDescription(item) }}</small
+                >
+              </span>
+              <NIcon :component="Play" />
+            </a>
+            <button v-else type="button" disabled>
+              <MediaThumbnail
+                :src="item.thumbnail_url"
+                :alt="`${item.name} 缩略图`"
+                media-type="video"
+                size="compact"
+              />
+              <span class="library-entry-copy">
+                <strong>{{ item.episode_label || item.name }}</strong>
+                <small :title="mediaDescription(item)"
+                  >修改于 {{ displayTime(item.modified_at) }} · {{ mediaDescription(item) }}</small
+                >
+              </span>
+              <NIcon :component="Play" />
+            </button>
+          </template>
         </div>
       </NCard>
     </NSpin>
@@ -280,7 +294,8 @@ watch(
 
 .library-content-heading,
 .panel-title,
-.library-entry-list button {
+.library-entry-list button,
+.library-entry-list a {
   display: flex;
   align-items: center;
 }
@@ -351,7 +366,9 @@ watch(
   gap: 8px;
 }
 
-.library-entry-list button {
+.library-entry-list button,
+.library-entry-list a {
+  box-sizing: border-box;
   width: 100%;
   gap: 10px;
   border: 0;
@@ -359,11 +376,13 @@ watch(
   padding: 10px;
   background: #f8fafc;
   color: inherit;
+  text-decoration: none;
   text-align: left;
   cursor: pointer;
 }
 
-.library-entry-list button:hover {
+.library-entry-list button:hover,
+.library-entry-list a:hover {
   background: #eef4ff;
 }
 

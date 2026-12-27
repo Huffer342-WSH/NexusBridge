@@ -418,14 +418,9 @@ function coverKey(torrent: Torrent) {
   return [torrent.cover_url, qb?.hash, !!qb?.added, (qb?.progress ?? 0) >= 1].join(':');
 }
 
-/** 在浏览器新标签页打开已关联 qB 任务的播放页。 */
-function openPlayback(torrent: Torrent) {
-  if (!torrent.qb_status?.added) return;
-  const hash = torrent.qb_status.hash;
-  if (hash && summaries.value[hash]?.playable === false) {
-    managerHash.value = hash;
-    return;
-  }
+/** 生成已关联 qB 任务的播放页地址（优先恢复上次播放选集）。 */
+function playbackHref(torrent: Torrent) {
+  const hash = torrent.qb_status?.hash;
   let file = '';
   try {
     if (hash) file = localStorage.getItem('nexusbridge.last-file.' + hash) || file;
@@ -433,12 +428,21 @@ function openPlayback(torrent: Torrent) {
     /* 本地存储不可用时采用默认选集。 */
   }
   const query = file ? { file } : {};
-  const target = router.resolve({
+  return router.resolve({
     name: 'playback',
     params: { site_id: torrent.site_id, torrent_id: torrent.id },
     query,
-  });
-  window.open(target.href, '_blank', 'noopener,noreferrer');
+  }).href;
+}
+
+function canOpenPlayback(torrent: Torrent) {
+  const hash = torrent.qb_status?.hash;
+  return Boolean(torrent.qb_status?.added && !(hash && summaries.value[hash]?.playable === false));
+}
+
+function openFileManager(torrent: Torrent) {
+  const hash = torrent.qb_status?.hash;
+  if (hash) managerHash.value = hash;
 }
 
 /** 解析 qB 返回的逗号分隔标签。 */
@@ -639,12 +643,26 @@ async function deleteQBTask(deleteFiles: boolean) {
             :label="torrent.site_id"
           />
           <NButton
-            v-if="torrent.qb_status?.added"
+            v-if="canOpenPlayback(torrent)"
+            tag="a"
+            :href="playbackHref(torrent)"
+            target="_blank"
+            rel="noopener noreferrer"
             class="card-play-button"
             type="primary"
             circle
             aria-label="在新标签页播放"
-            @click.stop="openPlayback(torrent)"
+            @click.stop
+          >
+            <template #icon><NIcon :component="Play" /></template>
+          </NButton>
+          <NButton
+            v-else-if="torrent.qb_status?.added"
+            class="card-play-button"
+            type="primary"
+            circle
+            aria-label="管理种子文件"
+            @click.stop="openFileManager(torrent)"
           >
             <template #icon><NIcon :component="Play" /></template>
           </NButton>
@@ -660,12 +678,22 @@ async function deleteQBTask(deleteFiles: boolean) {
         <div class="media-body">
           <div class="media-title-row">
             <div>
+              <a
+                v-if="canOpenPlayback(torrent)"
+                class="media-title-link"
+                :href="playbackHref(torrent)"
+                target="_blank"
+                rel="noopener noreferrer"
+                title="在新标签页播放"
+              >
+                <h3 :class="`media-title-${displaySettings.titleMode}`">{{ torrent.title }}</h3>
+              </a>
               <button
-                v-if="torrent.qb_status?.added"
+                v-else-if="torrent.qb_status?.added"
                 type="button"
                 class="media-title-link"
-                title="在新标签页播放"
-                @click="openPlayback(torrent)"
+                title="管理种子文件"
+                @click="openFileManager(torrent)"
               >
                 <h3 :class="`media-title-${displaySettings.titleMode}`">{{ torrent.title }}</h3>
               </button>

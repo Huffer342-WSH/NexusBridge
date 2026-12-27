@@ -163,10 +163,17 @@ function activateEntry(entry: FileEntry) {
   else if (entry.media_type) openPlayback(entry);
 }
 
+function playbackHref(entry: FileEntry) {
+  return router.resolve({ name: 'playback-file', query: { path: entry.path } }).href;
+}
+
 function openPlayback(entry: FileEntry) {
   if (entry.is_dir || !entry.media_type) return;
-  const target = router.resolve({ name: 'playback-file', query: { path: entry.path } });
-  window.open(target.href, '_blank', 'noopener,noreferrer');
+  const link = document.createElement('a');
+  link.href = playbackHref(entry);
+  link.target = '_blank';
+  link.rel = 'noopener noreferrer';
+  link.click();
 }
 
 function showContextMenu(event: MouseEvent, entry: FileEntry) {
@@ -342,7 +349,17 @@ onBeforeUnmount(() => {
             </NTag>
           </div>
           <NSpace class="file-actions" :size="4" :wrap="false">
-            <NButton v-if="entry.media_type" quaternary circle aria-label="播放" @click.stop="openPlayback(entry)">
+            <NButton
+              v-if="entry.media_type"
+              tag="a"
+              :href="playbackHref(entry)"
+              target="_blank"
+              rel="noopener noreferrer"
+              quaternary
+              circle
+              aria-label="播放"
+              @click.stop
+            >
               <template #icon><NIcon :component="Play" /></template>
             </NButton>
             <NButton quaternary circle aria-label="更多操作" @click="showContextMenu($event, entry)">
