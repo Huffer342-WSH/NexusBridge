@@ -435,10 +435,116 @@ export type PlaybackTorrent = {
   published_at?: string;
 };
 
+export type MihomoKind = 'monthly' | 'quota';
+
 export type MihomoProvider = {
   name: string;
   has_url: boolean;
+  kind?: MihomoKind;
+  needs_kind?: boolean;
+  type?: 'http' | 'inline' | 'file' | 'unknown';
+  nodes: number;
+  updated_at?: string;
 };
+
+export type MihomoConnection = {
+  name: string;
+  controller: string;
+  panel: string;
+  config_path: string;
+  reload_path: string;
+};
+
+export type MihomoInstance = MihomoConnection & {
+  id: string;
+  has_secret: boolean;
+  managed: boolean;
+  frozen: boolean;
+  state:
+    | 'unverified'
+    | 'pending_reload'
+    | 'running'
+    | 'source_error'
+    | 'uncertain'
+    | 'rollback_failed'
+    | 'external_change'
+    | 'unreadable';
+  file_sha256?: string;
+  template_sha256?: string;
+  original_path?: string;
+  original_sha256?: string;
+  backup_path?: string;
+  external_changes?: string[];
+  hint?: string;
+};
+
+export type MihomoInstances = {
+  default_config_dir: string;
+  default_config_path: string;
+  instances: MihomoInstance[];
+};
+
+export type MihomoProbe = {
+  address: string;
+  status: 'disconnected' | 'connected' | 'auth_required' | 'configure_controller' | 'unavailable';
+  version?: string;
+};
+
+export type MihomoDetail = {
+  instance: MihomoInstance;
+  controller: MihomoProbe;
+  controller_error?: string;
+  config_exists: boolean;
+  config_error?: string;
+  providers: (MihomoProvider & { live: boolean })[];
+};
+
+export type MihomoAction = 'initialize' | 'takeover' | 'template' | 'delete' | 'restore' | 'rollback' | 'exit';
+export type MihomoPlan = {
+  action: MihomoAction;
+  name?: string;
+  source?: 'builtin' | 'github' | 'custom';
+  custom?: string;
+  keep_static?: boolean;
+  kinds?: Record<string, MihomoKind>;
+  reset?: string[];
+  discard?: string[];
+};
+
+export type MihomoPreview = {
+  instance_id: string;
+  config_path: string;
+  action: MihomoAction;
+  file_sha256: string;
+  template_sha256: string;
+  token?: string;
+  preserved: string[] | null;
+  replaced: string[] | null;
+  changed?: string[];
+  reset?: string[];
+  discarded?: string[];
+  providers: MihomoProvider[] | null;
+  issues:
+    | {
+        name: string;
+        reason:
+          | 'needs_kind'
+          | 'static_proxies'
+          | 'header'
+          | 'override'
+          | 'custom_options'
+          | 'shared_path'
+          | 'sample_subscription'
+          | 'unsupported_provider';
+      }[]
+    | null;
+  affected_groups?: string[];
+  last_provider: boolean;
+  groups: number;
+  rules: number;
+};
+
+export type MihomoSubscription = { name: string; kind: MihomoKind; url: string };
 
 export type MihomoSettings = {
   config_dir: string;

@@ -1,64 +1,105 @@
 package mihomo
 
 import (
-	"bytes"
+	"context"
 	"errors"
-	"fmt"
 	"os"
+	"os/exec"
 	"path/filepath"
-
-	"gopkg.in/yaml.v3"
+	"time"
 )
 
-// writeDocument 在同目录写入并验证配置。更新分流模板前备份原始字节，最后一步才替换文件。
-func writeDocument(path string, root *yaml.Node, original []byte, backup bool) (string, error) {
-	var output bytes.Buffer
-	encoder := yaml.NewEncoder(&output)
-	encoder.SetIndent(2)
-	if err := encoder.Encode(root); err != nil {
-		return "", errors.New("无法生成 Mihomo 配置")
+// ReadFile 只接受普通文件，nil 表示文件尚不存在。
+func ReadFile(path string) ([]byte, error) {
+	info, err := os.Lstat(path)
+	if errors.Is(err, os.ErrNotExist) {
+		return nil, nil
 	}
-	if err := encoder.Close(); err != nil {
-		return "", err
+	if err != nil || !info.Mode().IsRegular() {
+		return nil, errors.New("无法读取 Mihomo 普通配置文件")
 	}
-	if _, err := parseConfig(output.Bytes()); err != nil {
-		return "", fmt.Errorf("新配置未通过 YAML 检查，已保留原文件：%w", err)
+	data, err := os.ReadFile(path)
+	if err != nil {
+		return nil, errors.New("读取 Mihomo 文件失败")
+	}
+	return data, nil
+}
+
+// Backup 为本次替换保存只读用途的私有原始副本。
+func Backup(path string, data []byte) (string, error) {
+	if data == nil {
+		return "", nil
+	}
+	return writePrivateFile(filepath.Dir(path), ".nexusbridge-*.bak", data)
+}
+
+// CheckFile 确认文件仍等于预览或本次写入的版本。
+func CheckFile(path, expected string) error {
+	data, err := ReadFile(path)
+	if err != nil {
+		return err
+	}
+	if Digest(data) != expected {
+		return errors.New("配置已经发生变化，请重新预览")
+	}
+	return nil
+}
+
+// Replace 在同一目录校验、复核并原子替换文件。仅回滚初始化时允许恢复到不存在的状态。
+// binary 由本机后端指定，留空时尝试 PATH 中的 Mihomo，绝不接受来自模板的命令。
+func Replace(ctx context.Context, path, expected string, data []byte, binary string) error {
+	if err := CheckFile(path, expected); err != nil {
+		return err
+	}
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	if data == nil {
+		if expected == "" {
+			return nil
+		}
+		return os.Remove(path)
+	}
+	if _, err := parseConfig(data); err != nil {
+		return err
 	}
 	dir := filepath.Dir(path)
-	temp, err := writePrivateFile(dir, ".config.yaml.*", output.Bytes())
+	tmp, err := writePrivateFile(dir, ".nexusbridge-*.yaml", data)
 	if err != nil {
-		return "", err
+		return err
 	}
-	defer os.Remove(temp)
-	// 下载模板期间用户可能已从其他应用修改配置，不能覆盖更新后的文件。
-	info, err := os.Lstat(path)
-	if original == nil {
-		if !errors.Is(err, os.ErrNotExist) {
-			return "", errors.New("配置路径发生变化，请重新载入")
-		}
-	} else {
-		if err != nil || !info.Mode().IsRegular() {
-			return "", errors.New("配置文件已变化或不是普通文件，请重新载入")
-		}
-		current, err := os.ReadFile(path)
-		if err != nil || !bytes.Equal(original, current) {
-			return "", errors.New("配置已被其他程序修改，请重新载入后再试")
+	defer os.Remove(tmp)
+	if binary == "" {
+		if found, e := exec.LookPath("mihomo"); e == nil {
+			binary = found
 		}
 	}
-	var backupPath string
-	if backup && original != nil {
-		backupPath, err = writePrivateFile(dir, "config.yaml.*.bak", original)
-		if err != nil {
-			return "", fmt.Errorf("备份失败，已保留原文件：%w", err)
+	if binary != "" {
+		check, cancel := context.WithTimeout(ctx, 30*time.Second)
+		defer cancel()
+		if exec.CommandContext(check, binary, "-t", "-d", dir, "-f", tmp).Run() != nil {
+			return errors.New("mihomo -t 校验失败，已保留原配置")
 		}
 	}
-	if err := os.Rename(temp, path); err != nil {
-		if backupPath != "" {
-			_ = os.Remove(backupPath)
-		}
-		return "", fmt.Errorf("保存 Mihomo 配置失败：%w", err)
+	if err = CheckFile(tmp, Digest(data)); err != nil {
+		return err
 	}
-	return backupPath, nil
+	if expected != "" {
+		info, e := os.Lstat(path)
+		if e != nil || !info.Mode().IsRegular() {
+			return errors.New("配置文件已变化")
+		}
+		if err = os.Chmod(tmp, info.Mode().Perm()&0664); err != nil {
+			return err
+		}
+	}
+	if err = ctx.Err(); err != nil {
+		return err
+	}
+	if err = CheckFile(path, expected); err != nil {
+		return err
+	}
+	return os.Rename(tmp, path)
 }
 
 // writePrivateFile 以仅当前用户可读写的权限创建含有订阅密钥的临时文件或备份。

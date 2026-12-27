@@ -69,4 +69,14 @@ pnpm --dir webui dlx openapi-typescript ../docs/api/openapi.yaml -o src/generate
 - `GET|POST /api/settings/fetch`：全局抓取最大页数 `max_pages`（1–100，默认 3）。
 - `GET|POST /api/settings/qbittorrent`：qB 连接、认证模式与三级轮询间隔（敏感凭据仅存 SQLite）。
 - `GET|POST /api/settings/network`：网络代理模式（`system`/`manual`/`direct`）与 `no_proxy`。保存后新请求立即生效，qB 主机自动直连。
-- `GET /api/settings/mihomo`、`POST /api/settings/mihomo/directory`、`POST /api/settings/mihomo/providers`：Mihomo 配置目录管理与按月/定量订阅导入（可选备份并应用模板）。
+
+### Mihomo 实例与订阅
+
+- `GET /api/settings/mihomo`、`POST /api/settings/mihomo/directory`、`POST /api/settings/mihomo/providers` 兼容旧客户端。选择目录只登记只读连接，追加订阅须已接管，旧模板参数不再生效。
+- `GET|POST /api/settings/mihomo/instances` 列出实例及默认目录、启动路径建议，或创建只读实例。`GET|PUT|DELETE /api/settings/mihomo/instances/{instance_id}` 读取详情、替换连接设置或移除已退出管理的连接。移除连接保留文件和备份。面板地址独立配置，不拼接密钥。
+- `POST /api/settings/mihomo/instances/probe` 探测指定地址或已绑定实例，空请求对象使用本机默认控制端口。`POST /api/settings/mihomo/instances/{instance_id}/authorize` 只向已保存且与确认地址一致的控制器验证密钥。变更控制器会清除授权。
+- 详情以启动文件中的订阅为准，纯控制器连接只读。仅在 `live=true` 时使用节点数和更新时间。控制器故障通过 `controller_error` 单独报告，保留文件状态。文件异常见 `config_error`，外部变化仅列字段名。
+- `POST /api/settings/mihomo/instances/{instance_id}/preview` 预览初始化、接管、更新模板、删除订阅、恢复原文件、回滚或退出。前三项可选内置、GitHub 或自定义 YAML（最大 512 KiB）。按 `issues` 补选计费类型、保留静态节点、重置定制项或舍弃不支持的订阅，重新预览至签发令牌。
+- `POST /api/settings/mihomo/instances/{instance_id}/confirm` 仅提交动作与一次性令牌，绑定实例、文件和模板版本，最长有效 10 分钟。`POST /api/settings/mihomo/instances/{instance_id}/cancel` 作废令牌。退出保留当前文件，恢复原文件会结束接管。
+- `POST|PUT /api/settings/mihomo/instances/{instance_id}/providers` 新增订阅或按完整名称改址，留空保留。`POST /api/settings/mihomo/instances/{instance_id}/providers/refresh` 仅更新一条订阅。`POST /api/settings/mihomo/instances/{instance_id}/recover` 重新加载并核实当前版本，成功后解冻。
+- 有控制器时写入需指定对端重载路径。操作失败后应重新读取详情，订阅源异常可能已写入文件。冻结期间禁止普通写入，先核实或预览回滚。订阅地址、密钥、原配置和备份正文均不回传。

@@ -30,6 +30,19 @@ type Server struct {
 }
 
 type settingsService interface {
+	ListMihomoInstances(context.Context) ([]core.MihomoInstance, error)
+	GetMihomoInstance(context.Context, string) (core.MihomoDetail, error)
+	SaveMihomoInstance(context.Context, string, core.MihomoConnection) (core.MihomoInstance, error)
+	DeleteMihomoInstance(context.Context, string) error
+	ProbeMihomo(context.Context, string, string) (mihomo.ProbeResult, error)
+	AuthorizeMihomo(context.Context, string, string, string) error
+	PreviewMihomo(context.Context, string, core.MihomoPlan) (core.MihomoPreview, error)
+	ConfirmMihomo(context.Context, string, string, string) (core.MihomoInstance, error)
+	CancelMihomoPreview(string, string)
+	AddInstanceMihomoProvider(context.Context, string, string, string, string) error
+	UpdateMihomoProviderURL(context.Context, string, string, string) error
+	RefreshMihomoProvider(context.Context, string, string) (mihomo.Provider, error)
+	RecoverMihomo(context.Context, string) error
 	GetQBittorrentConfig(ctx context.Context) config.QBittorrentConfig
 	SaveQBittorrentConfig(ctx context.Context, cfg config.QBittorrentConfig) (config.QBittorrentConfig, error)
 	GetNetworkConfig(ctx context.Context) config.NetworkConfig
@@ -155,6 +168,20 @@ func (s *Server) Handler() http.Handler {
 	r.Get("/api/settings/mihomo", s.handleGetMihomo)
 	r.Post("/api/settings/mihomo/directory", s.handleSaveMihomoDirectory)
 	r.Post("/api/settings/mihomo/providers", s.handleAddMihomoProvider)
+	r.Get("/api/settings/mihomo/instances", s.handleListMihomoInstances)
+	r.Post("/api/settings/mihomo/instances", s.handleSaveMihomoInstance)
+	r.Post("/api/settings/mihomo/instances/probe", s.handleProbeMihomo)
+	r.Get("/api/settings/mihomo/instances/{instance_id}", s.handleGetMihomoInstance)
+	r.Put("/api/settings/mihomo/instances/{instance_id}", s.handleSaveMihomoInstance)
+	r.Delete("/api/settings/mihomo/instances/{instance_id}", s.handleDeleteMihomoInstance)
+	r.Post("/api/settings/mihomo/instances/{instance_id}/authorize", s.handleAuthorizeMihomo)
+	r.Post("/api/settings/mihomo/instances/{instance_id}/preview", s.handlePreviewMihomo)
+	r.Post("/api/settings/mihomo/instances/{instance_id}/confirm", s.handleConfirmMihomo)
+	r.Post("/api/settings/mihomo/instances/{instance_id}/cancel", s.handleCancelMihomo)
+	r.Post("/api/settings/mihomo/instances/{instance_id}/providers", s.handleCreateMihomoProvider)
+	r.Put("/api/settings/mihomo/instances/{instance_id}/providers", s.handleUpdateMihomoProvider)
+	r.Post("/api/settings/mihomo/instances/{instance_id}/providers/refresh", s.handleRefreshMihomoProvider)
+	r.Post("/api/settings/mihomo/instances/{instance_id}/recover", s.handleRecoverMihomo)
 	r.Post("/api/qb/sync", s.handleQBSync)
 	r.Get("/api/qb/poll", s.handleQBPoll)
 	r.Get("/api/qb/categories", s.handleQBCategories)

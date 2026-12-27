@@ -3,6 +3,7 @@
 package tests
 
 import (
+	"encoding/json"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -16,12 +17,76 @@ import (
 	"gopkg.in/yaml.v3"
 
 	"nexusbridge/internal/core"
+	"nexusbridge/internal/mihomo"
 )
+
+// localMihomoController 仅模拟对端内核，直接读取临时启动文件核对重载和单条刷新。
+func localMihomoController(t *testing.T, path string) (string, *atomic.Bool) {
+	t.Helper()
+	var refreshed atomic.Bool
+	controller := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/version":
+			_, _ = w.Write([]byte(`{"version":"vTest"}`))
+		case "/configs":
+			if r.Method == "GET" {
+				_, _ = w.Write([]byte(`{"mode":"rule"}`))
+				return
+			}
+			var body struct {
+				Path string `json:"path"`
+			}
+			if r.Method != "PUT" || json.NewDecoder(r.Body).Decode(&body) != nil || body.Path != "/peer/config.yaml" {
+				http.Error(w, "wrong path", 400)
+				return
+			}
+			w.WriteHeader(204)
+		case "/providers/proxies/定量・Demo":
+			refreshed.Store(r.Method == "PUT")
+			w.WriteHeader(204)
+		case "/providers/proxies", "/proxies":
+			data, err := mihomo.ReadFile(path)
+			if err != nil {
+				t.Error(err)
+				w.WriteHeader(500)
+				return
+			}
+			inv, err := mihomo.Inspect(data)
+			if err != nil {
+				t.Error(err)
+				w.WriteHeader(500)
+				return
+			}
+			if r.URL.Path == "/proxies" {
+				groups := map[string]any{}
+				for _, name := range inv.Groups {
+					groups[name] = struct{}{}
+				}
+				_ = json.NewEncoder(w).Encode(map[string]any{"proxies": groups})
+				return
+			}
+			providers := map[string]any{}
+			for _, p := range inv.Providers {
+				nodes := []struct{}{{}, {}}
+				if p.Name == "按月・Empty" {
+					nodes = nil
+				}
+				providers[p.Name] = map[string]any{"vehicleType": "HTTP", "proxies": nodes, "updatedAt": "2026-05-01T12:00:00Z"}
+			}
+			_ = json.NewEncoder(w).Encode(map[string]any{"providers": providers})
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	t.Cleanup(controller.Close)
+	return controller.URL, &refreshed
+}
 
 // TestLocalQBWebUI 驱动实际 WebUI 和临时后端，独立核验 qB 文件选择和 Mihomo 配置。
 func TestLocalQBWebUI(t *testing.T) {
 	proxyDir := t.TempDir()
 	t.Setenv("NEXUSBRIDGE_MIHOMO_CONFIG_DIR", proxyDir)
+	controller, refreshed := localMihomoController(t, filepath.Join(proxyDir, "config.yaml"))
 	seed, client := testInstance(t, "SEED"), testInstance(t, "CLIENT")
 	pack := makePack(t, seed, "Local browser", map[string]int{"intro.mp4": 32768, "video/main.mp4": 65536, "video/caption.srt": 1024})
 	video := catalogVideo(t, "320x180")
@@ -104,6 +169,7 @@ func TestLocalQBWebUI(t *testing.T) {
 		}
 	}
 	cmd.Env = append(cmd.Env,
+		"NB_TEST_MIHOMO="+controller,
 		"NB_TEST_MKV="+mkv, "NB_TEST_OTHER_MKV="+otherMKV, "NB_TEST_SUBTITLE="+sub,
 		"NB_TEST_PROXY="+proxyURL, "NB_TEST_APP="+server.URL, "NB_TEST_LIBRARY="+lib.ID,
 		"NB_TEST_VIDEO_HASH="+independent.hash, "NB_TEST_HASH="+pack.hash,
@@ -144,7 +210,7 @@ func TestLocalQBWebUI(t *testing.T) {
 		t.Fatal(err)
 	}
 	provider := proxy.Providers["定量・Demo"]
-	if len(proxy.Providers) != 1 || provider.URL != "https://example.invalid/demo" ||
+	if !refreshed.Load() || len(proxy.Providers) != 1 || provider.URL != "https://example.invalid/updated" ||
 		provider.Override.Prefix != "[定量・Demo] " || len(provider.Override.Renames) == 0 || len(proxy.Groups) == 0 {
 		t.Fatal("界面导入结果与工程内实际生成的配置不一致")
 	}

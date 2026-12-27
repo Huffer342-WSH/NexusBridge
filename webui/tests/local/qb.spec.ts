@@ -1,5 +1,7 @@
 /** 在工程内临时实例上操作真实 qB 文件选择，不拦截任何 API 响应。 */
 import { test, expect, devices } from '@playwright/test';
+import { appendFile, readFile, writeFile } from 'node:fs/promises';
+import { join } from 'node:path';
 
 test.beforeEach(async ({ request }) => {
   const fixture = await request.get('/_fixture');
@@ -239,23 +241,211 @@ test('媒体库按修改时间排序并在刷新后保留偏好', async ({ page 
   await expect(names).toHaveText(['part 2.mp4']);
 });
 
-test('从空目录导入定量代理订阅并重新读取本地配置', async ({ page }) => {
+test('Mihomo 实例预览、接管、订阅维护与异常反馈', async ({ page }) => {
+  const button = (name: string) => page.getByRole('button', { name, exact: true });
+  const controller = process.env.NB_TEST_MIHOMO!;
+  expect(controller).toMatch(/^http:\/\/127\.0\.0\.1:\d+$/);
   await page.goto('/settings/mihomo');
-  await expect(page.getByText(/目录中没有 config.yaml/)).toBeVisible();
+  await button('新建实例').click();
+  const host = page.getByPlaceholder(/主机:控制端口/);
+  await host.fill('127.0.0.1:7890');
+  await button('测试连接').click();
+  await expect(page.getByText(/7890 是代理端口/)).toBeVisible();
+  await host.clear();
+  await button('保存实例').click();
+  await expect(button('打开面板')).toBeDisabled();
+  await button('初始化配置').click();
+  await page.getByText('自定义模板', { exact: true }).click();
+  await page.getByLabel('导入 YAML 文件').setInputFiles({
+    name: 'invalid.yml',
+    mimeType: 'text/yaml',
+    buffer: Buffer.from('secret: fake-private-value'),
+  });
+  await button('生成预览').click();
+  await expect(page.getByText(/模板需要按月和定量/)).toBeVisible();
+  await page.getByText('内置模板', { exact: true }).click();
+  await button('生成预览').click();
+  await expect(page.getByText('替换项')).toBeVisible();
+  const canceled = page.waitForResponse((r) => r.url().endsWith('/cancel'));
+  await button('取消').click();
+  expect((await canceled).status()).toBe(204);
+  await button('初始化配置').click();
+  await button('生成预览').click();
+  await button('确认应用').click();
+  await expect(page.getByText('已保存，待手动重载')).toBeVisible();
+  await button('添加订阅').click();
   await page.getByPlaceholder('订阅名称').fill('Demo');
-  const address = page.getByPlaceholder('https://example.com/subscription');
-  await address.fill('https://example.invalid/demo');
+  const url = page.getByPlaceholder('https://example.com/subscription');
+  await url.fill('invalid');
   await page.getByText('定量', { exact: true }).click();
-  const submitted = page.waitForResponse((response) => response.url().endsWith('/api/settings/mihomo/providers'));
-  await page.getByRole('button', { name: '导入订阅' }).click();
+  await button('保存订阅').click();
+  await expect(page.getByText(/请提供有效的订阅名称/)).toBeVisible();
+  await url.fill('https://example.invalid/demo');
+  const submitted = page.waitForResponse((r) => r.url().endsWith('/providers') && r.request().method() === 'POST');
+  await button('保存订阅').click();
   const response = await submitted;
-  expect(response.status()).toBe(201);
-  expect(await response.text()).not.toContain('example.invalid');
-  await expect(address).toHaveValue('');
-  await expect(page.getByText('定量・Demo')).toBeVisible();
+  expect(response.status()).toBe(204);
+  await expect(page.getByText('定量・Demo', { exact: true })).toBeVisible();
+  await button('改地址').click();
+  const hidden = page.getByPlaceholder('原地址已隐藏，留空保留');
+  await expect(hidden).toHaveValue('');
+  await hidden.fill('https://example.invalid/updated');
+  await button('保存订阅').click();
+  await button('改地址').click();
+  await expect(hidden).toHaveValue('');
+  await button('保存订阅').click();
+  await button('删除').click();
+  await expect(page.getByText(/最后一条订阅.*REJECT/)).toBeVisible();
+  await expect(page.getByText('受影响分组')).toBeVisible();
+  await button('确认删除').click();
+  await expect(page.getByText('暂无订阅')).toBeVisible();
+  await button('回滚上一版').click();
+  await button('确认应用').click();
+  await expect(page.getByText('定量・Demo', { exact: true })).toBeVisible();
+
+  await button('管理实例').click();
+  await button('退出管理').click();
+  await button('确认应用').click();
+  await button('使用模板接管').click();
+  await button('生成预览').click();
+  await expect(page.getByText(/应用后订阅.*定量・Demo/)).toBeVisible();
+  await button('确认应用').click();
+  await button('管理实例').click();
+  await host.fill(controller);
+  await button('测试连接').click();
+  await expect(page.getByText('已连接 · vTest')).toBeVisible();
+  await page.getByPlaceholder('https://panel.example.com/ui/').fill(controller + '/ui/');
+  await page.getByPlaceholder('例如 /config/mihomo/config.yaml').fill('/peer/config.yaml');
+  await button('保存实例').click();
+  const panel = page.getByRole('link', { name: '打开面板' });
+  await expect(panel).toHaveAttribute('href', controller + '/ui/');
+  await expect(panel).toHaveAttribute('target', '_blank');
+  await button('重载并核实').click();
+  await expect(page.getByText('运行中', { exact: true })).toBeVisible();
+  await button('更新节点').click();
+  await expect(page.getByText(/定量 · 2 个节点/)).toBeVisible();
+  await button('添加订阅').click();
+  await page.getByPlaceholder('订阅名称').fill('Empty');
+  await url.fill('https://example.invalid/empty');
+  await button('保存订阅').click();
+  await expect(page.getByText(/订阅源异常/)).toBeVisible();
+  await expect(page.getByText('零节点')).toBeVisible();
+  await page.locator('.n-list-item').filter({ hasText: '按月・Empty' }).getByRole('button', { name: '删除' }).click();
+  await button('确认删除').click();
+  await expect(page.getByText('按月・Empty', { exact: true })).toHaveCount(0);
   await page.reload();
-  await expect(page.getByText('定量・Demo')).toBeVisible();
-  await expect(page.getByText('已配置 URL')).toBeVisible();
+  await expect(page.getByText('定量・Demo', { exact: true })).toBeVisible();
+  await expect(page.getByText(/example.invalid/)).toHaveCount(0);
+
+  // 同一个运行内核也可单独登记为只读连接，不能继承另一个实例的本地写权限。
+  const panelURL = new URL('/api/health', page.url()).href;
+  await button('管理实例').click();
+  await button('新建实例').click();
+  await page.getByPlaceholder('实例名称').fill('仅连接控制器');
+  await host.fill(controller);
+  await page.getByLabel('本地启动文件路径').clear();
+  await page.getByPlaceholder('https://panel.example.com/ui/').fill(panelURL);
+  await button('保存实例').click();
+  await expect(page.getByText(/请共享并挂载启动文件的父目录/)).toBeVisible();
+  await expect(page.getByText('只读', { exact: true })).toBeVisible();
+  await expect(page.getByText('定量・Demo', { exact: true })).toBeVisible();
+  await expect(page.getByText(/定量 · 2 个节点/)).toBeVisible();
+  for (const name of ['初始化配置', '使用模板接管', '添加订阅', '更新节点', '改地址', '删除']) {
+    await expect(button(name)).toHaveCount(0);
+  }
+  const opened = page.waitForEvent('popup');
+  await panel.click();
+  const panelPage = await opened;
+  await expect(panelPage).toHaveURL(panelURL);
+  await panelPage.close();
+  await page.getByLabel('切换实例').click();
+  await page.getByText('本地 Mihomo', { exact: true }).click();
+  await expect(button('添加订阅')).toBeEnabled();
+  await expect(panel).toHaveAttribute('href', controller + '/ui/');
+  await page.setViewportSize({ width: 375, height: 800 });
+  await expect(button('改地址')).toBeVisible();
+  expect(await page.locator('.mihomo').evaluate((el) => el.scrollWidth <= el.clientWidth)).toBe(true);
+});
+
+test('Mihomo 多实例切换、迁移决定和外部修改保护', async ({ page, request }) => {
+  const button = (name: string) => page.getByRole('button', { name, exact: true });
+  const file = join(process.env.NB_TEST_ROOT!, 'migration.yaml');
+  await writeFile(
+    file,
+    [
+      'mixed-port: 7890',
+      'proxies: [{name: local, type: direct}]',
+      'proxy-providers:',
+      '  Legacy: {type: http, url: https://example.invalid/legacy, header: {X-Test: [test-private]}}',
+      '  Local: {type: file, path: other.yaml}',
+      '',
+    ].join('\n'),
+    { flag: 'wx' },
+  );
+  const remote = await request.post('/api/settings/mihomo/instances', {
+    data: { name: '远端只读', controller: process.env.NB_TEST_MIHOMO },
+  });
+  expect(remote.status()).toBe(201);
+  await page.goto('/settings/mihomo');
+  await button('管理实例').click();
+  await button('新建实例').click();
+  await page.getByPlaceholder('实例名称').fill('本地迁移');
+  await page.getByLabel('本地启动文件路径').fill(file);
+  await button('保存实例').click();
+  await button('使用模板接管').click();
+  await button('生成预览').click();
+  await expect(button('确认应用')).toHaveCount(0);
+  await expect(page.getByText(/test-private|example\.invalid/)).toHaveCount(0);
+  await page.getByText('保留现有静态节点').click();
+  await page.getByLabel('Legacy 计费类型').click();
+  await page.getByText('按月', { exact: true }).click();
+  await page.getByLabel('Legacy 处理方式').click();
+  await page.getByText('保留地址并按模板重置定制项').click();
+  await page.getByRole('checkbox', { name: '舍弃订阅「Local」' }).click();
+  await button('重新预览').click();
+  await expect(page.getByText(/将舍弃.*Local/)).toBeVisible();
+  await button('确认应用').click();
+  await expect(page.getByText('按月・Legacy', { exact: true })).toBeVisible();
+  // 用项目模板生成可识别的升级版本，直接核对磁盘上的订阅及新模板选项。
+  const original = await readFile(file, 'utf8');
+  const template = await readFile('../internal/mihomo/mihomo-provider-template.yaml', 'utf8');
+  await button('管理实例').click();
+  await button('更新模板 / 导入自定义模板').click();
+  await page.getByText('自定义模板', { exact: true }).click();
+  await page.getByLabel('导入 YAML 文件').setInputFiles({
+    name: 'upgrade.yaml',
+    mimeType: 'text/yaml',
+    buffer: Buffer.from(template.replaceAll('interval: 3600', 'interval: 7211')),
+  });
+  await button('生成预览').click();
+  await expect(page.getByText(/应用后订阅.*按月・Legacy/)).toBeVisible();
+  expect((await readFile(file, 'utf8')) === original).toBe(true);
+  const confirmed = page.waitForResponse((r) => r.url().endsWith('/confirm') && r.request().method() === 'POST');
+  await button('确认应用').click();
+  expect((await confirmed).status()).toBe(200);
+  await expect(page.getByRole('dialog')).toHaveCount(0);
+  await expect(button('添加订阅')).toBeEnabled();
+  const upgraded = await readFile(file, 'utf8');
+  expect(upgraded.includes('interval: 7211')).toBe(true);
+  expect(upgraded.includes('https://example.invalid/legacy')).toBe(true);
+  expect(upgraded.includes('example.com/monthly-subscription')).toBe(false);
+  await appendFile(file, '\nsecret: external-test-private\n');
+  await button('刷新实例状态').click();
+  await expect(page.getByText('配置已被外部修改')).toBeVisible();
+  await expect(page.getByText(/变化字段.*secret/)).toBeVisible();
+  await expect(page.getByText(/external-test-private/)).toHaveCount(0);
+  await expect(button('改地址')).toBeDisabled();
+  await expect(button('重新预览并接管')).toBeVisible();
+  await button('保留外部配置并退出管理').click();
+  await button('确认应用').click();
+  await expect(button('使用模板接管')).toBeVisible();
+  expect(await readFile(file, 'utf8')).toContain('secret: external-test-private');
+  await page.locator('.instance-select').click();
+  await page.getByText('远端只读', { exact: true }).click();
+  await expect(page.getByText(/请共享并挂载启动文件的父目录/)).toBeVisible();
+  await expect(button('打开面板')).toBeDisabled();
+  await expect(button('使用模板接管')).toHaveCount(0);
+  await expect(button('添加订阅')).toHaveCount(0);
 });
 
 test('在实际后端保存手动代理后同一张封面立即恢复', async ({ page }) => {

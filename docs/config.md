@@ -8,8 +8,6 @@ NexusBridge 使用 JSON 配置。CLI、浏览器服务和桌面端统一通过 `
 
 Docker 一体化镜像固定设置 `NEXUSBRIDGE_DATA_DIR=/config/nexusbridge`，首次启动安装适用于容器的 `config.json`，其中 `server.host` 为 `0.0.0.0`、qB 地址为 `http://127.0.0.1:8080`。qBittorrent 配置位于 `/config/qBittorrent`，mihomo 配置位于 `/config/mihomo`；三者均通过同一个 `/config` 卷持久化，已有配置不会被镜像默认值覆盖。部署细节见 [Docker 说明](../docker/README.md)。
 
-Mihomo Provider 设置默认读取 `~/.config/mihomo/config.yaml`；当该目录不存在且设置了 `XDG_CONFIG_HOME` 时，使用 `$XDG_CONFIG_HOME/mihomo`。`NEXUSBRIDGE_MIHOMO_CONFIG_DIR` 可显式覆盖默认目录，Docker 镜像将其设为 `/config/mihomo`。WebUI 中选定的目录保存在 NexusBridge 数据库，新增 Provider 只追加 `proxy-providers` 节点，不覆盖同名 Provider。
-
 正式版还会在可执行文件旁读取 `nexusbridge.bootstrap.json`：
 
 ```json
@@ -120,12 +118,31 @@ WebUI 的 `设置 / qBittorrent` 页面保存时，会把地址、认证方式�
 
 ## Mihomo 代理订阅
 
-在“设置 / Mihomo”选择配置目录，容器默认使用 `/config/mihomo`。可通过 `NEXUSBRIDGE_MIHOMO_CONFIG_DIR` 指定默认目录。读取时只展示 Provider 名称和是否已配置地址。目录中没有 `config.yaml` 时，首次导入会用模板创建配置，默认禁用局域网访问。
+在“设置 → Mihomo”切换实例。新建连接和从旧目录偏好迁入的实例默认只读，同一启动文件只能由一个实例接管。切换实例不改变 NexusBridge 的[网络代理](#网络代理)。
 
-- 默认使用内置的 `internal/mihomo/mihomo-provider-template.yaml`。选择 [GitHub 发布版](https://github.com/Huffer342-WSH/routing-rules/blob/configs/mihomo-provider-template.yaml) 后，仅在确认导入时从固定的原始文件地址读取。下载失败或模板无效会停止导入。
-- 选择“按月”或“定量”，输入名称和 HTTP(S) 订阅地址。节点前缀使用 `[按月・名称] ` 或 `[定量・名称] `，与模板中的分组过滤器对应。重复导入同名同类型的订阅会被拒绝。
-- 已有配置默认仅追加 Provider。勾选同时应用模板并确认后，应用先在同目录保存 `config.yaml.*.bak`，再替换代理组、规则集、分流规则和 DNS。已有 Provider、监听端口、控制器和密钥保留。需要恢复时，将备份还原为 `config.yaml` 并重载 Mihomo。
-- 订阅地址保存在配置文件中。请保护原文件和备份，勿提交。导入后需重载 Mihomo，由 Mihomo 自行拉取节点。NexusBridge 的网络代理模式仍由“网络代理”单独控制。
+### 绑定实例
+
+本地启动文件默认建议 `~/.config/mihomo/config.yaml`。若该目录不存在且设置了 `XDG_CONFIG_HOME`，则建议 `$XDG_CONFIG_HOME/mihomo/config.yaml`。`NEXUSBRIDGE_MIHOMO_CONFIG_DIR` 可覆盖默认目录，一体化容器使用 `/config/mihomo/config.yaml`。
+
+| 部署方式 | “管理实例”中的路径与权限 |
+| --- | --- |
+| 仅本地文件 | 填写 NexusBridge 可写的启动文件路径，控制器留空。保存后需手动重载。 |
+| 仅远端控制器 | 清空本地路径。可查看内核版本和运行中的订阅、打开面板，不能写入或刷新订阅。 |
+| 共享启动文件 | 挂载可写的**父目录**以支持备份和原子替换。两端路径须指向同一文件，例如本地 `config_path` 为 `/shared/edge.yaml`，对端 `reload_path` 为 `/etc/mihomo/edge.yaml`。确认 Mihomo 运行用户可读取替换后的文件。 |
+
+控制器地址供后端直连，默认控制端口为 `9090`，`7890` 是代理端口。测试连接可指定主机和端口，留空时优先使用已绑定地址或从已保存的文件识别。收到 401 时先保存并确认目标地址，再授权密钥。变更控制器地址会清除旧授权。面板需另填浏览器可访问的 HTTP(S) 地址，打开时不附带密钥。
+
+### 接管和更新模板
+
+文件不存在时选择“初始化配置”，默认仅允许本机访问。已有文件选择“使用模板接管”，核对预览中的保留项、替换项和订阅。监听、认证、控制器、面板和 TUN 等部署设置保留，模板管理订阅样式、代理组、规则集、分流规则和 DNS。缺失计费类型须补选，静态节点、定制请求头、file/inline 等不兼容项须明确处理后重新预览。
+
+初始化、接管和“更新模板”均可选[内置模板](../internal/mihomo/mihomo-provider-template.yaml)、[GitHub 发布版](https://github.com/Huffer342-WSH/routing-rules/blob/configs/mihomo-provider-template.yaml)或自定义 YAML。可粘贴或导入不超过 512 KiB 的 `.yaml` / `.yml`，按内置模板提供按月、定量两个 HTTP 样例。发布版只在预览时下载。确认绑定当前实例、文件和模板版本，升级会用已有订阅重新生成配置。下载或校验失败时原配置不变，日常维护可离线复用已确认的[模板快照](storage.md#42-设置)。
+
+### 订阅和恢复
+
+- 添加订阅需提供名称、按月或定量类型和 HTTP(S) 地址，同类型下名称唯一。改地址时留空保留原值。“更新节点”只刷新该订阅。删除前检查受影响分组，清空最后一条后仅给失去全部来源的组补入 `REJECT`，重新添加时按模板恢复分组。
+- 配有控制器时，保存后按对端路径重载并回查。零节点可能表示订阅源异常，可重试或回滚。明确重载失败时尝试恢复并重载旧版。结果不确定或回滚失败时冻结写入，先核实运行状态或回滚上一版。
+- 检测到外部修改后暂停写入，可核对变化字段后重新接管，或保留外部配置并退出管理。若有接管前的原文件，也可在文件未被外部改动时预览恢复并退出管理。删除已退出管理的连接会保留文件和备份。
 
 ## 媒体库与展示
 

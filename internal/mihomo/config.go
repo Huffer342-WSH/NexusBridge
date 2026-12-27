@@ -3,12 +3,10 @@ package mihomo
 
 import (
 	"bytes"
-	"context"
+	"crypto/sha256"
 	"errors"
 	"fmt"
 	"io"
-	"net/http"
-	"net/url"
 	"os"
 	"path/filepath"
 	"strings"
@@ -18,10 +16,18 @@ import (
 
 const configFilename = "config.yaml"
 
+// 每个节点和每 64 字节标量各消耗一份展开额度。
+const expansionLimit = 200000
+
 // Provider 描述可对外展示的 Provider 元数据。
 type Provider struct {
-	Name   string `json:"name"`
-	HasURL bool   `json:"has_url"`
+	Name      string `json:"name"`
+	Kind      string `json:"kind,omitempty"`
+	NeedsKind bool   `json:"needs_kind,omitempty"`
+	Type      string `json:"type,omitempty"`
+	Nodes     int    `json:"nodes"`
+	UpdatedAt string `json:"updated_at,omitempty"`
+	HasURL    bool   `json:"has_url"`
 }
 
 // Settings 描述 Mihomo 配置目录与 Provider 列表。
@@ -65,14 +71,9 @@ func DefaultConfigDir() (string, error) {
 
 // Load 读取 Provider 元数据。没有配置文件时仅返回目录信息，等待用户确认初始化。
 func Load(configDir string) (Settings, error) {
-	settings, _, _, err := readConfig(configDir)
-	return settings, err
-}
-
-func readConfig(configDir string) (Settings, *yaml.Node, []byte, error) {
 	dir, defaultDir, err := resolveRequestedConfigDir(configDir)
 	if err != nil {
-		return Settings{}, nil, nil, err
+		return Settings{}, err
 	}
 	settings := Settings{
 		ConfigDir: dir, DefaultConfigDir: defaultDir, ConfigPath: filepath.Join(dir, configFilename),
@@ -80,107 +81,20 @@ func readConfig(configDir string) (Settings, *yaml.Node, []byte, error) {
 	}
 	if info, err := os.Stat(dir); err != nil {
 		if errors.Is(err, os.ErrNotExist) && dir == defaultDir {
-			return settings, nil, nil, nil
+			return settings, nil
 		}
-		return Settings{}, nil, nil, fmt.Errorf("无法读取 Mihomo 目录：%w", err)
+		return Settings{}, fmt.Errorf("无法读取 Mihomo 目录：%w", err)
 	} else if !info.IsDir() {
-		return Settings{}, nil, nil, errors.New("请选择 Mihomo 配置目录")
+		return Settings{}, errors.New("请选择 Mihomo 配置目录")
 	}
-	data, err := os.ReadFile(settings.ConfigPath)
-	if errors.Is(err, os.ErrNotExist) {
-		return settings, nil, nil, nil
+	data, err := ReadFile(settings.ConfigPath)
+	if err != nil || data == nil {
+		return settings, err
 	}
-	if err != nil {
-		return Settings{}, nil, nil, fmt.Errorf("读取 Mihomo 配置失败：%w", err)
-	}
-	root, err := parseConfig(data)
-	if err != nil {
-		return Settings{}, nil, nil, err
-	}
-	providers, err := providerMap(root)
-	if err != nil {
-		return Settings{}, nil, nil, err
-	}
+	inventory, err := Inspect(data)
 	settings.ConfigExists = true
-	settings.Providers, err = listProviders(providers)
-	return settings, root, data, err
-}
-
-// AddProvider 校验订阅后追加到配置，仅在明确选用模板时更新分流配置。
-func AddProvider(ctx context.Context, request AddProviderRequest) (Settings, error) {
-	return AddProviderWithTransport(ctx, request, nil)
-}
-
-// AddProviderWithTransport 通过当前应用的网络设置读取发布版模板。
-func AddProviderWithTransport(ctx context.Context, request AddProviderRequest, transport http.RoundTripper) (Settings, error) {
-	name := strings.TrimSpace(request.Name)
-	if name == "" || strings.ContainsAny(name, "]\r\n") {
-		return Settings{}, errors.New("Provider 名称不能为空或包含 ] 和换行符")
-	}
-	providerURL := strings.TrimSpace(request.URL)
-	parsedURL, err := url.ParseRequestURI(providerURL)
-	if err != nil || (parsedURL.Scheme != "http" && parsedURL.Scheme != "https") || parsedURL.Hostname() == "" {
-		return Settings{}, errors.New("请输入有效的 HTTP 或 HTTPS 订阅地址")
-	}
-	label := map[string]string{"monthly": "按月", "quota": "定量"}[request.Kind]
-	if label == "" && request.Kind != "" {
-		return Settings{}, errors.New("订阅类型必须为按月或定量")
-	}
-	// 兼容只传名称和 URL 的旧客户端。
-	key := name
-	if label != "" {
-		key = label + "・" + name
-	} else {
-		label = "按月"
-	}
-
-	settings, root, original, err := readConfig(request.ConfigDir)
-	if err != nil {
-		return Settings{}, err
-	}
-	if !settings.ConfigExists && !request.ApplyTemplate {
-		return Settings{}, errors.New("首次创建配置需要选用模板")
-	}
-	for _, entry := range settings.Providers {
-		if entry.Name == key {
-			return Settings{}, errors.New("该 Provider 已存在，请使用其他名称")
-		}
-	}
-
-	template, err := readTemplate(ctx, request.TemplateSource, transport)
-	if err != nil {
-		return Settings{}, err
-	}
-	provider, err := templateProvider(template, label, name, providerURL)
-	if err != nil {
-		return Settings{}, err
-	}
-	if request.ApplyTemplate {
-		root = applyRoutingTemplate(root, template)
-	}
-	providers, err := providerMap(root)
-	if err != nil {
-		return Settings{}, err
-	}
-	providers.Content = append(providers.Content, stringNode(key), provider)
-	settings.Providers, err = listProviders(providers)
-	if err != nil {
-		return Settings{}, err
-	}
-	if err := ctx.Err(); err != nil {
-		return Settings{}, err
-	}
-	if !settings.ConfigExists {
-		if err := os.MkdirAll(settings.ConfigDir, 0700); err != nil {
-			return Settings{}, err
-		}
-	}
-	settings.BackupPath, err = writeDocument(settings.ConfigPath, root, original, request.ApplyTemplate)
-	if err != nil {
-		return Settings{}, err
-	}
-	settings.ConfigExists = true
-	return settings, nil
+	settings.Providers = inventory.Providers
+	return settings, err
 }
 
 func resolveRequestedConfigDir(configDir string) (string, string, error) {
@@ -234,7 +148,18 @@ func parseConfig(data []byte) (*yaml.Node, error) {
 	if err := validateKeys(doc.Content[0]); err != nil {
 		return nil, err
 	}
-	return doc.Content[0], nil
+	budget := expansionLimit
+	root, err := expand(doc.Content[0], 0, &budget)
+	if err != nil {
+		return nil, err
+	}
+	// 保留自定义模板的原始分组锚点名；具体组和订阅已独立展开。
+	for _, key := range []string{"x-select", "x-auto"} {
+		if original := field(doc.Content[0], key); original != nil {
+			field(root, key).Anchor = original.Anchor
+		}
+	}
+	return root, nil
 }
 
 func validateKeys(node *yaml.Node) error {
@@ -288,12 +213,120 @@ func providerMap(root *yaml.Node) (*yaml.Node, error) {
 func listProviders(node *yaml.Node) ([]Provider, error) {
 	result := make([]Provider, 0, len(node.Content)/2)
 	for i := 0; i < len(node.Content); i += 2 {
-		provider := node.Content[i+1]
-		if provider.Kind != yaml.MappingNode {
-			return nil, errors.New("Mihomo Provider 必须是 YAML 映射")
+		name, p := node.Content[i].Value, node.Content[i+1]
+		if p.Kind != yaml.MappingNode || !validName(name) {
+			return nil, errors.New("Provider 名称或格式无效")
 		}
-		address := field(provider, "url")
-		result = append(result, Provider{Name: node.Content[i].Value, HasURL: address != nil && strings.TrimSpace(address.Value) != ""})
+		kind, _ := identity(name, p)
+		typ := value(p, "type")
+		result = append(result, Provider{Name: name, Kind: kind, NeedsKind: typ == "http" && kind == "", Type: safeType(typ), HasURL: value(p, "url") != ""})
 	}
 	return result, nil
+}
+
+// Digest 计算原始字节摘要，空字符串专指文件不存在。
+func Digest(data []byte) string {
+	if data == nil {
+		return ""
+	}
+	return fmt.Sprintf("%x", sha256.Sum256(data))
+}
+
+func value(node *yaml.Node, key string) string {
+	if n := field(node, key); n != nil && n.Kind == yaml.ScalarNode && n.ShortTag() != "!!null" {
+		return n.Value
+	}
+	return ""
+}
+
+func put(node *yaml.Node, key string, val *yaml.Node) {
+	if old := field(node, key); old != nil {
+		*old = *val
+		return
+	}
+	node.Content = append(node.Content, stringNode(key), val)
+}
+
+func remove(node *yaml.Node, key string) {
+	for i := 0; i < len(node.Content); i += 2 {
+		if node.Content[i].Value == key {
+			node.Content = append(node.Content[:i], node.Content[i+2:]...)
+			return
+		}
+	}
+}
+
+func mapping() *yaml.Node { return &yaml.Node{Kind: yaml.MappingNode, Tag: "!!map"} }
+
+// expand 在编辑前展开别名与合并键。显式字段优先，合并序列中先出现的值优先。
+// 每次引用都产生独立节点，限制展开规模以拒绝循环和指数放大的别名。
+func expand(n *yaml.Node, depth int, budget *int) (*yaml.Node, error) {
+	if n != nil {
+		*budget -= 1 + len(n.Value)/64
+	}
+	if n == nil || depth > 100 || *budget < 0 {
+		return nil, errors.New("YAML 引用循环或内容过于复杂")
+	}
+	if n.Kind == yaml.AliasNode {
+		return expand(n.Alias, depth+1, budget)
+	}
+	out := *n
+	out.Anchor, out.HeadComment, out.LineComment, out.FootComment = "", "", "", ""
+	out.Content = nil
+	if n.Kind != yaml.MappingNode {
+		for _, child := range n.Content {
+			item, err := expand(child, depth+1, budget)
+			if err != nil {
+				return nil, err
+			}
+			out.Content = append(out.Content, item)
+		}
+		return &out, nil
+	}
+	var merges []*yaml.Node
+	explicit := map[string]bool{}
+	for i := 0; i < len(n.Content); i += 2 {
+		key := n.Content[i]
+		*budget -= 1 + len(key.Value)/64
+		v, err := expand(n.Content[i+1], depth+1, budget)
+		if err != nil {
+			return nil, err
+		}
+		if key.ShortTag() == "!!merge" {
+			if v.Kind == yaml.SequenceNode {
+				merges = v.Content
+			} else {
+				merges = []*yaml.Node{v}
+			}
+			continue
+		}
+		k := *key
+		k.Anchor, k.HeadComment, k.LineComment, k.FootComment = "", "", "", ""
+		explicit[k.Value] = true
+		out.Content = append(out.Content, &k, v)
+	}
+	for _, m := range merges {
+		if m.Kind != yaml.MappingNode {
+			return nil, errors.New("YAML 合并引用必须指向映射")
+		}
+		for i := 0; i < len(m.Content); i += 2 {
+			k := m.Content[i]
+			if !explicit[k.Value] {
+				explicit[k.Value] = true
+				out.Content = append(out.Content, k, m.Content[i+1])
+			}
+		}
+	}
+	return &out, nil
+}
+
+// encode 统一输出配置，保留两个可复用分组定义的独立锚点。
+func encode(root *yaml.Node) ([]byte, error) {
+	var b bytes.Buffer
+	enc := yaml.NewEncoder(&b)
+	enc.SetIndent(2)
+	if enc.Encode(root) != nil || enc.Close() != nil {
+		return nil, errors.New("生成 Mihomo 配置失败")
+	}
+	return b.Bytes(), nil
 }

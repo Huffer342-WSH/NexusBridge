@@ -15,6 +15,16 @@ import type {
   NetworkConfig,
   MihomoProviderCreateRequest,
   MihomoSettings,
+  MihomoAction,
+  MihomoConnection,
+  MihomoDetail,
+  MihomoInstance,
+  MihomoInstances,
+  MihomoPlan,
+  MihomoPreview,
+  MihomoProbe,
+  MihomoProvider,
+  MihomoSubscription,
   PlaybackTorrent,
   QBittorrentConfig,
   QBSyncResult,
@@ -91,6 +101,9 @@ async function changeQBTask<T>(path: string, init: RequestInit): Promise<T> {
   window.dispatchEvent(new Event('nexusbridge:qb-changed'));
   return result;
 }
+
+const mihomoInstances = '/api/settings/mihomo/instances';
+const mihomoInstance = (id: string) => `${mihomoInstances}/${encodeURIComponent(id)}`;
 
 export const api = {
   session: () => request<Session>('/api/session'),
@@ -300,6 +313,40 @@ export const api = {
       method: 'POST',
       body: JSON.stringify(config),
     }),
+  listMihomoInstances: () => request<MihomoInstances>(mihomoInstances),
+  getMihomoInstance: (id: string) => request<MihomoDetail>(mihomoInstance(id)),
+  saveMihomoInstance: (id: string, connection: MihomoConnection) =>
+    request<MihomoInstance>(id ? mihomoInstance(id) : mihomoInstances, {
+      method: id ? 'PUT' : 'POST',
+      body: JSON.stringify(connection),
+    }),
+  deleteMihomoInstance: (id: string) => request<void>(mihomoInstance(id), { method: 'DELETE' }),
+  probeMihomo: (id: string, address: string) =>
+    request<MihomoProbe>(`${mihomoInstances}/probe`, {
+      method: 'POST',
+      body: JSON.stringify({ instance_id: id, address }),
+    }),
+  authorizeMihomo: (id: string, address: string, secret: string) =>
+    request<void>(`${mihomoInstance(id)}/authorize`, { method: 'POST', body: JSON.stringify({ address, secret }) }),
+  previewMihomo: (id: string, plan: MihomoPlan) =>
+    request<MihomoPreview>(`${mihomoInstance(id)}/preview`, { method: 'POST', body: JSON.stringify(plan) }),
+  confirmMihomo: (id: string, action: MihomoAction, token: string) =>
+    request<MihomoInstance>(`${mihomoInstance(id)}/confirm`, {
+      method: 'POST',
+      body: JSON.stringify({ action, token }),
+    }),
+  cancelMihomo: (id: string, token: string) =>
+    request<void>(`${mihomoInstance(id)}/cancel`, { method: 'POST', body: JSON.stringify({ token }), keepalive: true }),
+  createMihomoProvider: (id: string, input: MihomoSubscription) =>
+    request<void>(`${mihomoInstance(id)}/providers`, { method: 'POST', body: JSON.stringify(input) }),
+  updateMihomoProvider: (id: string, name: string, url: string) =>
+    request<void>(`${mihomoInstance(id)}/providers`, { method: 'PUT', body: JSON.stringify({ name, url }) }),
+  refreshMihomoProvider: (id: string, name: string) =>
+    request<MihomoProvider>(`${mihomoInstance(id)}/providers/refresh`, {
+      method: 'POST',
+      body: JSON.stringify({ name }),
+    }),
+  recoverMihomo: (id: string) => request<void>(`${mihomoInstance(id)}/recover`, { method: 'POST' }),
   getMihomo: (configDir?: string) =>
     request<MihomoSettings>(`/api/settings/mihomo${configDir ? `?config_dir=${encodeURIComponent(configDir)}` : ''}`),
   saveMihomoDirectory: (configDir: string) =>

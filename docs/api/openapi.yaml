@@ -1658,7 +1658,7 @@ paths:
   /api/settings/mihomo/providers:
     post:
       tags: [settings]
-      summary: 新增 Mihomo HTTP Provider
+      summary: 兼容旧客户端，仅对已接管文件追加订阅，忽略模板参数
       requestBody:
         required: true
         content:
@@ -1672,6 +1672,238 @@ paths:
             application/json:
               schema:
                 $ref: "#/components/schemas/MihomoSettings"
+        "400":
+          $ref: "#/components/responses/Error"
+  /api/settings/mihomo/instances:
+    get:
+      tags: [settings]
+      summary: 列出实例及默认目录建议
+      responses:
+        "200":
+          description: 操作结果
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/MihomoInstances"
+        "400":
+          $ref: "#/components/responses/Error"
+        "500":
+          $ref: "#/components/responses/Error"
+    post:
+      tags: [settings]
+      summary: 新建只读实例
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/MihomoConnection"
+      responses:
+        "201":
+          description: 操作结果
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/MihomoInstance"
+        "400":
+          $ref: "#/components/responses/Error"
+  /api/settings/mihomo/instances/probe:
+    post:
+      tags: [settings]
+      summary: 探测一个控制器，候选地址不携带已保存的密钥
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/MihomoProbeRequest"
+      responses:
+        "200":
+          description: 操作结果
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/MihomoProbe"
+        "400":
+          $ref: "#/components/responses/Error"
+  /api/settings/mihomo/instances/{instance_id}:
+    parameters:
+      - $ref: "#/components/parameters/MihomoInstanceID"
+    get:
+      tags: [settings]
+      summary: 读取实例、本地订阅与运行统计，控制器故障通过 controller_error 报告
+      responses:
+        "200":
+          description: 操作结果
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/MihomoDetail"
+        "400":
+          $ref: "#/components/responses/Error"
+    put:
+      tags: [settings]
+      summary: 替换连接设置，控制器变更时清除旧授权
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/MihomoConnection"
+      responses:
+        "200":
+          description: 操作结果
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/MihomoInstance"
+        "400":
+          $ref: "#/components/responses/Error"
+    delete:
+      tags: [settings]
+      summary: 移除已退出管理的连接，保留文件和备份
+      responses:
+        "204":
+          description: 操作成功，无响应正文
+        "400":
+          $ref: "#/components/responses/Error"
+  /api/settings/mihomo/instances/{instance_id}/authorize:
+    parameters:
+      - $ref: "#/components/parameters/MihomoInstanceID"
+    post:
+      tags: [settings]
+      summary: 仅对已保存并确认的地址验证密钥
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/MihomoAuthorization"
+      responses:
+        "204":
+          description: 操作成功，无响应正文
+        "400":
+          $ref: "#/components/responses/Error"
+  /api/settings/mihomo/instances/{instance_id}/preview:
+    parameters:
+      - $ref: "#/components/parameters/MihomoInstanceID"
+    post:
+      tags: [settings]
+      summary: 预览操作，存在未决迁移项时不签发令牌
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/MihomoPlan"
+      responses:
+        "200":
+          description: 操作结果
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/MihomoPreview"
+        "400":
+          $ref: "#/components/responses/Error"
+  /api/settings/mihomo/instances/{instance_id}/confirm:
+    parameters:
+      - $ref: "#/components/parameters/MihomoInstanceID"
+    post:
+      tags: [settings]
+      summary: 消费单次令牌并核对文件和模板版本
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/MihomoConfirmation"
+      responses:
+        "200":
+          description: 操作结果
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/MihomoInstance"
+        "400":
+          $ref: "#/components/responses/Error"
+  /api/settings/mihomo/instances/{instance_id}/cancel:
+    parameters:
+      - $ref: "#/components/parameters/MihomoInstanceID"
+    post:
+      tags: [settings]
+      summary: 作废指定实例的预览令牌
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/MihomoCancellation"
+      responses:
+        "204":
+          description: 操作成功，无响应正文
+        "400":
+          $ref: "#/components/responses/Error"
+  /api/settings/mihomo/instances/{instance_id}/providers:
+    parameters:
+      - $ref: "#/components/parameters/MihomoInstanceID"
+    post:
+      tags: [settings]
+      summary: 为已接管实例添加订阅
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/MihomoSubscription"
+      responses:
+        "204":
+          description: 操作成功，无响应正文
+        "400":
+          $ref: "#/components/responses/Error"
+    put:
+      tags: [settings]
+      summary: 按完整名称修改地址，留空保留
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/MihomoProviderUpdate"
+      responses:
+        "204":
+          description: 操作成功，无响应正文
+        "400":
+          $ref: "#/components/responses/Error"
+  /api/settings/mihomo/instances/{instance_id}/providers/refresh:
+    parameters:
+      - $ref: "#/components/parameters/MihomoInstanceID"
+    post:
+      tags: [settings]
+      summary: 仅刷新指定订阅并回查节点
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/MihomoProviderName"
+      responses:
+        "200":
+          description: 操作结果
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/MihomoProvider"
+        "400":
+          $ref: "#/components/responses/Error"
+  /api/settings/mihomo/instances/{instance_id}/recover:
+    parameters:
+      - $ref: "#/components/parameters/MihomoInstanceID"
+    post:
+      tags: [settings]
+      summary: 重新加载并核实当前文件，成功后解冻
+      responses:
+        "204":
+          description: 操作成功，无响应正文
         "400":
           $ref: "#/components/responses/Error"
   /api/qb/sync:
@@ -1944,6 +2176,11 @@ paths:
           $ref: "#/components/responses/Error"
 components:
   parameters:
+    MihomoInstanceID:
+      name: instance_id
+      in: path
+      required: true
+      schema: { type: string }
     AudioMS:
       name: audio_ms
       in: query
@@ -3266,10 +3503,169 @@ components:
         no_proxy:
           type: string
           description: 一行一个直连规则；保存时转换为标准 NO_PROXY 格式。
+    MihomoConnection:
+      type: object
+      description: 至少提供控制器或启动文件路径。更新时未提供的可选字段会清空。
+      required: [name]
+      properties:
+        name: { type: string, minLength: 1 }
+        controller: { type: string, description: HTTP(S) 主机和控制端口 }
+        panel: { type: string, description: 不含凭据、查询或片段的独立 HTTP(S) 浏览器地址 }
+        config_path: { type: string, description: NexusBridge 可见的启动文件 }
+        reload_path: { type: string, description: 控制器所在机器可见的启动文件 }
+    MihomoInstance:
+      allOf:
+        - $ref: "#/components/schemas/MihomoConnection"
+        - type: object
+          required: [id, controller, panel, config_path, reload_path, has_secret, managed, frozen, state]
+          properties:
+            id: { type: string }
+            has_secret: { type: boolean }
+            managed: { type: boolean }
+            frozen: { type: boolean }
+            state:
+              type: string
+              enum: [unverified, pending_reload, running, source_error, uncertain, rollback_failed, external_change, unreadable]
+            file_sha256: { type: string }
+            template_sha256: { type: string }
+            original_path: { type: string }
+            original_sha256: { type: string }
+            backup_path: { type: string }
+            external_changes: { type: array, items: { type: string } }
+            hint: { type: string }
+    MihomoInstances:
+      type: object
+      required: [default_config_dir, default_config_path, instances]
+      properties:
+        default_config_dir: { type: string }
+        default_config_path: { type: string }
+        instances:
+          type: array
+          items: { $ref: "#/components/schemas/MihomoInstance" }
+    MihomoProbeRequest:
+      type: object
+      properties:
+        instance_id: { type: string }
+        address: { type: string, description: 省略时优先已绑定地址、文件推断地址，再使用本机默认端口 }
+    MihomoProbe:
+      type: object
+      required: [address, status]
+      properties:
+        address: { type: string }
+        status: { type: string, enum: [disconnected, connected, auth_required, configure_controller, unavailable] }
+        version: { type: string }
+    MihomoAuthorization:
+      type: object
+      required: [address, secret]
+      properties:
+        address: { type: string }
+        secret: { type: string, minLength: 1, writeOnly: true }
+    MihomoDetail:
+      type: object
+      required: [instance, config_exists, controller, providers]
+      properties:
+        instance: { $ref: "#/components/schemas/MihomoInstance" }
+        config_exists: { type: boolean }
+        config_error: { type: string }
+        controller: { $ref: "#/components/schemas/MihomoProbe" }
+        controller_error: { type: string }
+        providers:
+          type: array
+          items:
+            allOf:
+              - $ref: "#/components/schemas/MihomoProvider"
+              - type: object
+                required: [live]
+                properties:
+                  live: { type: boolean, description: 为真时节点数来自本次回查 }
+    MihomoAction:
+      type: string
+      enum: [initialize, takeover, template, delete, restore, rollback, exit]
+    MihomoPlan:
+      type: object
+      required: [action]
+      properties:
+        action: { $ref: "#/components/schemas/MihomoAction" }
+        source: { type: string, enum: [builtin, github, custom], default: builtin }
+        custom: { type: string, writeOnly: true, description: 自定义模板 YAML，最大 512 KiB }
+        name: { type: string, description: 删除时提供完整订阅名 }
+        keep_static: { type: boolean }
+        kinds:
+          type: object
+          additionalProperties: { type: string, enum: [monthly, quota] }
+        reset: { type: array, items: { type: string }, description: 按模板重置定制选项的订阅 }
+        discard: { type: array, items: { type: string }, description: 不迁入的订阅 }
+    MihomoPreview:
+      type: object
+      required: [instance_id, config_path, action, file_sha256, template_sha256, preserved, replaced, providers, issues, last_provider, groups, rules]
+      properties:
+        instance_id: { type: string }
+        config_path: { type: string }
+        action: { $ref: "#/components/schemas/MihomoAction" }
+        file_sha256: { type: string }
+        template_sha256: { type: string }
+        token: { type: string, description: 无未决项时返回，十分钟内单次有效 }
+        preserved: { type: [array, "null"], items: { type: string } }
+        replaced: { type: [array, "null"], items: { type: string } }
+        changed: { type: array, items: { type: string } }
+        reset: { type: array, items: { type: string } }
+        discarded: { type: array, items: { type: string } }
+        providers:
+          type: [array, "null"]
+          items: { $ref: "#/components/schemas/MihomoProvider" }
+        issues:
+          type: [array, "null"]
+          items:
+            type: object
+            required: [name, reason]
+            properties:
+              name: { type: string }
+              reason:
+                type: string
+                enum: [static_proxies, needs_kind, header, override, custom_options, shared_path, sample_subscription, unsupported_provider]
+        affected_groups: { type: array, items: { type: string } }
+        last_provider: { type: boolean }
+        groups: { type: integer }
+        rules: { type: integer }
+    MihomoCancellation:
+      type: object
+      required: [token]
+      properties:
+        token: { type: string, minLength: 1 }
+    MihomoConfirmation:
+      allOf:
+        - $ref: "#/components/schemas/MihomoCancellation"
+        - type: object
+          required: [action]
+          properties:
+            action: { $ref: "#/components/schemas/MihomoAction" }
+    MihomoProviderName:
+      type: object
+      required: [name]
+      properties:
+        name: { type: string, description: 文件中的完整订阅名称 }
+    MihomoProviderUpdate:
+      allOf:
+        - $ref: "#/components/schemas/MihomoProviderName"
+        - type: object
+          properties:
+            url: { type: string, writeOnly: true, description: 空值保留原地址 }
+    MihomoSubscription:
+      type: object
+      required: [name, kind, url]
+      properties:
+        name: { type: string, description: 不含计费前缀 }
+        kind: { type: string, enum: [monthly, quota] }
+        url: { type: string, format: uri, writeOnly: true }
     MihomoProvider:
       type: object
-      required: [name, has_url]
+      required: [name, has_url, nodes]
       properties:
+        kind: { type: string, enum: [monthly, quota] }
+        needs_kind: { type: boolean }
+        type: { type: string, enum: [http, inline, file, unknown] }
+        nodes: { type: integer, minimum: 0 }
+        updated_at: { type: string, format: date-time }
         name:
           type: string
         has_url:
@@ -3308,7 +3704,7 @@ components:
         apply_template:
           type: boolean
           default: false
-          description: 允许创建配置或备份后替换分流和 DNS
+          description: 兼容旧客户端，忽略此项和 template_source，不能绕过预览接管
         config_dir:
           type: string
         name:
