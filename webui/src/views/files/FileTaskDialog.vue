@@ -30,7 +30,7 @@ const manageMode = ref<'category' | 'location'>('category');
 const manageValue = ref('');
 const manageBusy = ref(false);
 const manageError = ref('');
-const manageNotice = ref('');
+const createdCategory = ref('');
 const manageCategories = ref<QBCategory[]>([]);
 const manageLoading = ref(false);
 const manageReady = ref(false);
@@ -112,7 +112,7 @@ async function editTask(task: FileQBTask, mode: 'category' | 'location') {
   manageMode.value = mode;
   manageValue.value = mode === 'category' ? task.category || '' : task.save_path || '';
   manageError.value = '';
-  manageNotice.value = '';
+  createdCategory.value = '';
   manageCategories.value = [];
   manageReady.value = false;
   defaultQBPath.value = '';
@@ -139,6 +139,7 @@ async function saveTaskManagement() {
   if (!manageTarget.value || manageBusy.value || manageLoading.value || managementInvalid.value) return;
   manageBusy.value = true;
   manageError.value = '';
+  createdCategory.value = '';
   try {
     if (manageMode.value === 'category' && newCategory.value) {
       const name = newCategoryName.value.trim();
@@ -150,12 +151,12 @@ async function saveTaskManagement() {
         save_path: inheritCategoryPath.value ? '' : newCategoryPath.value.trim(),
         path_segments: name.split('/'),
       });
-      manageNotice.value = '分类已创建；若后续应用失败，可选择此分类重试。';
+      createdCategory.value = name;
     }
     await api.manageQBTorrent(manageTarget.value.hash, { [manageMode.value]: manageValue.value });
-    manageNotice.value = '已提交给 qB；目录搬运可能仍在进行，请刷新查看实际路径和状态。';
     manageTarget.value = null;
     taskDialogOpen.value = false;
+    emit('message', '已提交给 qB。文件可能仍在移动，请刷新查看实际路径和状态。');
     await props.refresh();
   } catch (error) {
     manageError.value = error instanceof Error ? error.message : '操作失败';
@@ -169,6 +170,8 @@ const deletingTask = ref(false);
 const deleteTaskError = ref('');
 
 function openTaskManager(entry: FileEntry) {
+  deleteTask.value = null;
+  deleteTaskError.value = '';
   managedEntry.value = entry;
   taskDialogOpen.value = true;
 }
@@ -179,13 +182,14 @@ async function deleteManagedTask(task: FileQBTask, deleteFiles: boolean) {
   deletingTask.value = true;
   deleteTaskError.value = '';
   try {
-    await api.deleteQBTorrent(deleteTask.value.hash, deleteFiles);
+    await api.deleteQBTorrent(task.hash, deleteFiles);
+    // 等待删除期间可能已经重开了任务弹窗。
+    if (deleteTask.value) taskDialogOpen.value = false;
     deleteTask.value = null;
-    taskDialogOpen.value = false;
     emit('message', deleteFiles ? '已请求 qB 删除整个任务及其下载文件' : '已删除 qB 任务，保留下载文件');
     await props.refresh();
   } catch (error) {
-    deleteTaskError.value = error instanceof Error ? error.message : '删除任务失败';
+    if (deleteTask.value) deleteTaskError.value = error instanceof Error ? error.message : '删除任务失败';
   } finally {
     deletingTask.value = false;
   }
@@ -231,7 +235,6 @@ defineExpose({ open: openTaskManager });
     </NSpace>
   </NModal>
 
-  <NAlert v-if="manageNotice" type="info" :bordered="false">{{ manageNotice }}</NAlert>
   <NModal
     :show="!!manageTarget"
     preset="card"
@@ -309,6 +312,9 @@ defineExpose({ open: openTaskManager });
       </NButton>
       <HelpHint label="可浏览目录的范围">浏览 NexusBridge 所在机器的目录；远程 qB 请手动填写它的保存路径。</HelpHint>
     </NSpace>
+    <NAlert v-if="createdCategory && manageError" type="info" :bordered="false">
+      分类已创建（{{ createdCategory }}），可从“已有分类”中选择后重试。
+    </NAlert>
     <NAlert v-if="manageError" type="error" :bordered="false">{{ manageError }}</NAlert>
     <template #footer
       ><NSpace justify="end">

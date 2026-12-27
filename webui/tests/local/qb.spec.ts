@@ -112,7 +112,7 @@ test('文件页从扫描进入单项恢复，取消后直接打开时清除旧�
   await expect(entry.getByText('未关联')).toBeVisible();
 });
 
-test('文件页可查看已关联任务并取消目录移动', async ({ page }) => {
+test('文件页取消移动可返回任务，提交后显示可关闭的浮动反馈', async ({ page }) => {
   await page.goto('/files?path=' + encodeURIComponent(process.env.NB_TEST_MANAGED_DIR!));
   const entry = page.getByTestId('file-entry-Browser only');
   await entry.getByRole('button', { name: '更多操作' }).click();
@@ -125,6 +125,52 @@ test('文件页可查看已关联任务并取消目录移动', async ({ page }) 
   await page.getByRole('button', { name: '取消' }).click();
   await expect(path).toBeHidden();
   await expect(page.getByRole('button', { name: '设置分类并移动' })).toBeVisible();
+
+  // 原样提交隔离实例的当前目录，不改变后续视频用例的文件路径。
+  await page.getByRole('button', { name: '移动任务目录' }).click();
+  await page.getByRole('button', { name: '提交移动' }).click();
+  const notice = page.locator('.n-message').filter({ hasText: '已提交给 qB' });
+  await expect(notice).toBeInViewport();
+  await expect(page.getByRole('dialog')).toHaveCount(0);
+  await notice.getByRole('button', { name: 'close' }).click();
+  await expect(page.getByText(/已提交给 qB/)).toHaveCount(0);
+});
+
+test('任务被移除后，重开清除删除错误，分类创建和应用结果在编辑框内同时可见', async ({ page, request }) => {
+  const hash = process.env.NB_TEST_FEEDBACK_HASH!;
+  await page.goto('/files?path=' + encodeURIComponent(process.env.NB_TEST_MANAGED_DIR!));
+  const tasks = page.getByRole('dialog').filter({ hasText: '关联 qB 任务' });
+  async function openTasks() {
+    await page.getByTestId('file-entry-Browser feedback').getByRole('button', { name: '更多操作' }).click();
+    await page.getByText('管理 qB 任务', { exact: true }).click();
+    await expect(tasks.getByText('Hash：' + hash)).toBeVisible();
+  }
+  await openTasks();
+  // 保持弹窗里的旧快照，由另一个请求仅移除这份测试任务。
+  const endpoint = '/api/qb/torrents/' + hash;
+  expect((await request.delete(endpoint, { data: { delete_files: false } })).ok()).toBeTruthy();
+  await expect.poll(async () => (await request.get(endpoint + '/files')).status()).toBe(400);
+  await tasks.getByRole('button', { name: '选择删除方式' }).click();
+  await page.getByText('仅删除任务，保留文件', { exact: true }).click();
+  const missing = /qBittorrent torrent not found/;
+  await expect(tasks.getByText(missing)).toBeVisible();
+  await tasks.getByRole('button', { name: 'close' }).click();
+  await expect(tasks).toBeHidden();
+  await openTasks();
+  await expect.soft(tasks.getByText(missing)).toHaveCount(0);
+
+  await tasks.getByRole('button', { name: '设置分类并移动' }).click();
+  const editor = page.getByRole('dialog').filter({ hasText: '当前保存目录' });
+  await editor.getByText('新建分类', { exact: true }).click();
+  await editor.getByPlaceholder('分类名称，例如 影视/动画').fill('Feedback');
+  await editor.getByRole('button', { name: '创建分类并应用' }).click();
+  await expect(editor.getByText(missing)).toBeVisible();
+  await expect(editor.getByText(/分类已创建/)).toBeVisible();
+  await editor.getByRole('button', { name: '取消' }).click();
+  await expect(page.getByText(/分类已创建/)).toHaveCount(0);
+  await tasks.getByRole('button', { name: '设置分类并移动' }).click();
+  await expect(editor).toBeVisible();
+  await expect(editor.getByText(/分类已创建|qBittorrent torrent not found/)).toHaveCount(0);
 });
 
 test('预览和管理下载文件，返回站点页时立即请求 qB 状态', async ({ page }) => {

@@ -33,6 +33,9 @@ func TestLocalQBWebUI(t *testing.T) {
 		"episode 1.mp4": video, "episode 2.mp4": video, "cover.png": catalogImage(t, 36),
 	})
 	collection.startSeed(t, client)
+	// 为文件页模拟另一个客户端移除任务，避免干扰视频目录和传输用例。
+	feedback := makePack(t, client, "Browser feedback", map[string]int{"first.txt": 1024, "second.txt": 2048})
+	feedback.startSeed(t, client)
 	// 首次加载经过不可用的系统代理。稍后由浏览器保存可返回合成图片的手动代理。
 	offline := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.WriteHeader(http.StatusBadGateway)
@@ -104,6 +107,7 @@ func TestLocalQBWebUI(t *testing.T) {
 		"NB_TEST_MKV="+mkv, "NB_TEST_OTHER_MKV="+otherMKV, "NB_TEST_SUBTITLE="+sub,
 		"NB_TEST_PROXY="+proxyURL, "NB_TEST_APP="+server.URL, "NB_TEST_LIBRARY="+lib.ID,
 		"NB_TEST_VIDEO_HASH="+independent.hash, "NB_TEST_HASH="+pack.hash,
+		"NB_TEST_FEEDBACK_HASH="+feedback.hash,
 		"NB_TEST_RECOVERY_DIR="+seed.save, "NB_TEST_MANAGED_DIR="+client.save,
 	)
 	output, err := cmd.CombinedOutput()
@@ -114,6 +118,7 @@ func TestLocalQBWebUI(t *testing.T) {
 		t.Fatal("未运行浏览器用例")
 	}
 	t.Logf("浏览器结果：%s", output)
+	feedback.checkDisk(t, client, "first.txt", "second.txt")
 	state, found, err := client.FindTorrentByHash(t.Context(), pack.hash)
 	if err != nil || !found || !strings.HasPrefix(state.State, "stopped") {
 		t.Fatalf("任务应保持暂停：%s %v", state.State, err)
