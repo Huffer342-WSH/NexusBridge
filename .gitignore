@@ -45,11 +45,16 @@ webui/playwright-report/
 webui/test-results/
 webui/bindings/
 
-# AI 跨会话任务状态（保留 README 与目录占位）
+# AI 跨会话任务状态与本机自定义注入（保留 README 与目录占位）
 /.agents/tasks/active/*
 !/.agents/tasks/active/.gitkeep
 /.agents/tasks/archive/*
 !/.agents/tasks/archive/.gitkeep
+/.agents/local/*
+!/.agents/local/README.md
+!/.agents/local/.gitkeep
+/.agents/rules/*.local.md
+/AGENTS.override.md
 
 # 编辑器与操作系统文件
 .idea/

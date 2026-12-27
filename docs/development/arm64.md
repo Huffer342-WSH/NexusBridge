@@ -4,7 +4,7 @@
 
 ## 1. 本地构建
 
-从仓库根目录启动独立 PowerShell 会话。检查 `go version`，工具路径和远端目标从本地 `environment.local.md` 或用户给出的环境信息获取。不要将目标架构写入全局 Go 配置。
+从仓库根目录启动独立 PowerShell 会话。检查 `go version`，工具路径和远端目标从本地 `.agents/local/environment.md`（若存在）或用户给出的环境信息获取。不要将目标架构写入全局 Go 配置。
 
 生产构建将 `webui/dist` 嵌入程序。前端有变化、切换分支或现有产物来源不明时，先构建前端。仅后端变化且确认前端产物匹配时可复用。
 
